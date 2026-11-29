@@ -16,6 +16,7 @@ import { historyPage, historyPanel } from "./history.js";
 import { guidePanel } from "./guide.js";
 import { costHtml, loadPricing, spoolsPage } from "./spools.js";
 import { settingsPage } from "./temps.js";
+import { groupStls, matchesPartQuery, stlStem, stlSubdir } from "./parts.js";
 
 const view = document.getElementById("view");
 const statusEl = document.getElementById("status");
@@ -489,15 +490,59 @@ async function modelPage(id) {
   const [m] = await Promise.all([api(`/api/models/${id}`), loadPrinters(), loadPrefs(), loadSlicer(), loadPricing()]);
   setTitle(m.name);
   const cat = LIB.categories.find((c) => c.id === m.category);
-  const stls = m.files.filter((f) => f.kind === "stl");
+  const rawStls = m.files.filter((f) => f.kind === "stl");
   const projects = m.files.filter((f) => f.kind === "project3mf");
   const sliced = m.files.filter((f) => f.kind === "sliced3mf" || f.kind === "gcode");
   const images = m.files.filter((f) => f.kind === "image");
   const parametric = m.files.filter((f) => f.kind === "scad" || f.kind === "fcstd");
-  // Newest generated STL first after a render, else the first one.
-  const wanted = SHOW_FILE && stls.findIndex((f) => f.id === SHOW_FILE);
-  if (wanted > 0) stls.unshift(...stls.splice(wanted, 1));
+  const orients = m.orientation || {};
+  const links = m.stl_links || {};
+  const wantedId = showStlNext || SHOW_FILE || null;
   SHOW_FILE = null;
+  showStlNext = null;
+  const { grouped: stlGrouped, groups: stlGroups, sorted: stls } = groupStls(rawStls, m.path);
+  const initialStl = (wantedId && stls.find((f) => f.id === wantedId)) || stls[0] || null;
+
+  const partButtonHtml = (f, selectedId) => {
+    const dir = stlSubdir(f, m.path);
+    const hasProj = (links[f.id]?.projects?.length || 0) > 0;
+    const hasOrient = !!orients[f.id];
+    const tip = `${dir ? `${dir}/` : ""}${f.name} · ${fmtSize(f.size)}${hasProj ? " · Has project 3MF" : ""}${hasOrient ? " · Saved orientation" : ""}`;
+    return `<button type="button" class="part-btn" data-part="${f.id}" data-dir="${esc(dir)}" aria-pressed="${f.id === selectedId}" title="${esc(tip)}">
+      <span class="part-name">${esc(stlStem(f.name))}</span>
+      <span class="part-meta">
+        <span class="part-orient" title="Saved print orientation"${hasOrient ? "" : " hidden"}></span>
+        ${hasProj ? `<span class="part-tag" title="Has editable project 3MF">3MF</span>` : ""}
+        <span class="part-size">${fmtSize(f.size)}</span>
+      </span>
+    </button>`;
+  };
+
+  const partsHtml = stls.length > 1 ? `
+    <div class="parts-head">
+      <div class="parts-title">
+        <h2>Parts <span class="n" id="parts-count">${stls.length}</span></h2>
+      </div>
+      ${stls.length >= 6 ? `
+        <div class="parts-filter">
+          <input type="search" id="parts-filter" placeholder="Filter parts…" aria-label="Filter STL parts" autocomplete="off">
+        </div>` : ""}
+      <button type="button" class="small ghost" data-add-stl title="Upload another STL from your computer into this model">+ Add STL</button>
+    </div>
+    <div class="parts-wrap${stls.length >= 6 ? " many" : ""}" id="parts">
+      ${stlGrouped
+        ? stlGroups.map((g) => `
+          <div class="part-group" data-group="${esc(g.key)}">
+            <button type="button" class="part-group-head" aria-expanded="true">
+              <span class="chev" aria-hidden="true">▾</span>
+              <span class="part-group-name">${esc(g.label)}</span>
+              <span class="part-group-count">${g.items.length}</span>
+            </button>
+            <div class="parts-grid">${g.items.map((f) => partButtonHtml(f, initialStl?.id)).join("")}</div>
+          </div>`).join("")
+        : `<div class="parts-grid">${stls.map((f) => partButtonHtml(f, initialStl?.id)).join("")}</div>`}
+      <p class="empty parts-empty" id="parts-empty" hidden>No parts match.</p>
+    </div>` : "";
 
   // Picture for print files without their own thumbnail.
   const plateFallback = m.cover ? coverHtml(m).replace(/^<span class="ph">.*$/s, "") : "";
@@ -540,9 +585,10 @@ async function modelPage(id) {
     <div class="model-layout">
       <div class="viewer-wrap">
         <div class="viewer" id="viewer"></div>
-        ${stls.length > 1 ? `<div class="parts" id="parts">${stls.map((f, i) =>
-          `<button class="small" data-part="${f.id}" aria-pressed="${i === 0}">${esc(f.name)}</button>`).join("")}</div>` : ""}
-        ${stls.length ? `<div class="file-actions" id="stl-actions"></div>` : ""}
+        ${stls.length ? `<section class="panel stl-panel" id="stl-panel">
+          ${partsHtml}
+          <div class="stl-actions${stls.length > 1 ? " with-parts" : ""}" id="stl-actions"></div>
+        </section>` : ""}
       </div>
       <div>
         ${parametric.length ? `<section class="panel"><h2>Customizable <span class="n">${parametric.length > 1 ? plural(parametric.length, "source") : parametric[0].kind === "scad" ? "OpenSCAD" : "FreeCAD"}</span></h2>
@@ -741,7 +787,6 @@ async function modelPage(id) {
     <div class="orient-bar" id="orient-bar"></div>`;
   // Print orientation: how the STL goes on the bed when sliced. Saved per STL
   // (the file isn't changed); without one the slicer auto-orients.
-  const orients = m.orientation || {};
   let current = null; // the STL shown
   let laying = false;
   const viewer = createViewer(holder, {
@@ -772,11 +817,14 @@ async function modelPage(id) {
       ${saved ? `<button class="small ghost" data-orient="clear" title="Forget the saved orientation: the slicer auto-orients (or keeps the file's own if auto-orient is off)">As file</button>` : ""}
       <small class="orient-note">${esc(note || (laying ? "Click the face that should go on the bed" : saved ? "Saved: slicing prints it this way" : "As in the file: slicing auto-orients it"))}</small>`;
   }
+  const partsEl = document.getElementById("parts");
   async function saveOrientation(matrix, note = "") {
     const f = current;
     const m9 = isIdentity(matrix) ? null : matrix;
     viewer.setOrientation(m9);
     if (m9) orients[f.id] = m9; else delete orients[f.id];
+    const orientDot = partsEl?.querySelector(`[data-part="${f.id}"] .part-orient`);
+    if (orientDot) orientDot.hidden = !m9;
     renderOrientBar("Saving...");
     try {
       await api(`/api/files/${f.id}/orientation`, {
@@ -813,7 +861,6 @@ async function modelPage(id) {
 
   const actions = document.getElementById("stl-actions");
   const sources = document.getElementById("sources");
-  const links = m.stl_links || {};
   const linked = new Set(Object.values(links).flatMap((l) => l.projects));
   const unlinked = projects.filter((f) => !linked.has(f.id));
   function showSources(f) {
@@ -829,16 +876,33 @@ async function modelPage(id) {
     const loading = document.getElementById("viewer-loading");
     loading.style.display = "grid";
     loading.textContent = `Loading ${f.name} (${fmtSize(f.size)})...`;
+    const sliceHtml = links[f.id]?.projects?.length
+      ? ""
+      : sliceButtons(f).replaceAll('class="small"', 'class="small ghost"');
     // Made from a parametric source: changing text / sizes is the first thing you want.
-    actions.innerHTML = `${parametric.length ? `<button class="small" data-customize="${parametric[0].id}" title="Change the parameters (text, sizes...) and make new STLs on the NAS">Customize ${esc(parametric[0].kind === "scad" ? "(OpenSCAD)" : "text, size...")}</button>` : ""}
-      <button class="small${parametric.length ? " ghost" : ""}" data-open="${f.id}" title="Open this STL in your slicer to make a new project 3MF">Create New Source
-        <span class="muted">in <span class="slicer-name">${esc(slicerName())}</span></span></button>
-      <button type="button" class="small ghost" data-rename-file="${f.id}" data-file-name="${esc(f.name)}" title="Rename this STL file">Rename STL</button>
-      <button type="button" class="small ghost" data-replace-file="${f.id}" data-file-name="${esc(f.name)}" title="Swap in a new STL from your computer. Name, matched 3MFs, tags and history stay">Replace STL</button>
-      <button type="button" class="small ghost" data-add-stl title="Upload another STL from your computer into this model">Add STL</button>
-      ${links[f.id]?.projects?.length ? "" : sliceButtons(f).replaceAll('class="small"', 'class="small ghost"')}
-      <a class="button small ghost" href="${fileUrl(f.id, true)}">Download ${esc(f.name)}</a>
-      <button type="button" class="small ghost danger-text" data-delete-file="${f.id}" data-file-name="${esc(f.name)}" title="Delete this STL (print history stays)">Delete STL</button>`;
+    actions.innerHTML = `
+      <div class="stl-actions-head">
+        <div class="stl-selected">
+          <span class="stl-selected-label">${stls.length > 1 ? "Selected" : "STL"}</span>
+          <strong class="stl-selected-name" title="${esc(f.name)}">${esc(f.name)}</strong>
+          <span class="stl-selected-size">${fmtSize(f.size)}</span>
+        </div>
+        ${stls.length === 1 ? `<button type="button" class="small ghost" data-add-stl title="Upload another STL from your computer into this model">+ Add STL</button>` : ""}
+      </div>
+      <div class="stl-action-rows">
+        <div class="stl-actions-primary">
+          ${parametric.length ? `<button class="small" data-customize="${parametric[0].id}" title="Change the parameters (text, sizes...) and make new STLs on the NAS">Customize ${esc(parametric[0].kind === "scad" ? "(OpenSCAD)" : "text, size...")}</button>` : ""}
+          <button class="small${parametric.length ? " ghost" : ""}" data-open="${f.id}" title="Open this STL in your slicer to make a new project 3MF">Create New Source
+            <span class="muted">in <span class="slicer-name">${esc(slicerName())}</span></span></button>
+          ${sliceHtml}
+        </div>
+        <div class="stl-actions-manage">
+          <a class="button small ghost" href="${fileUrl(f.id, true)}" title="Download ${esc(f.name)}" aria-label="Download ${esc(f.name)}">Download</a>
+          <button type="button" class="small ghost" data-rename-file="${f.id}" data-file-name="${esc(f.name)}" title="Rename this STL file">Rename</button>
+          <button type="button" class="small ghost" data-replace-file="${f.id}" data-file-name="${esc(f.name)}" title="Swap in a new STL from your computer. Name, matched 3MFs, tags and history stay">Replace</button>
+          <button type="button" class="small ghost danger-text stl-delete-btn" data-delete-file="${f.id}" data-file-name="${esc(f.name)}" title="Delete this STL (print history stays)">Delete</button>
+        </div>
+      </div>`;
     showSources(f);
     current = f;
     laying = false;
@@ -851,18 +915,80 @@ async function modelPage(id) {
       loading.textContent = `Couldn't open ${f.name}: ${e.message || e}`;
     }
   }
-  document.querySelectorAll("[data-part]").forEach((b) =>
-    b.addEventListener("click", () => {
-      document.querySelectorAll("[data-part]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-      show(stls.find((f) => f.id === b.dataset.part));
-    }));
-  // After Replace STL, stay on the STL that was replaced.
-  const keep = stls.find((f) => f.id === showStlNext) || stls[0];
-  showStlNext = null;
-  if (keep !== stls[0]) {
-    document.querySelectorAll("[data-part]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.part === keep.id)));
+  if (partsEl) {
+    const fileById = new Map(stls.map((f) => [f.id, f]));
+    partsEl.addEventListener("click", (e) => {
+      const partBtn = e.target.closest("[data-part]");
+      if (partBtn) {
+        partsEl.querySelectorAll("[data-part]").forEach((x) => x.setAttribute("aria-pressed", String(x === partBtn)));
+        const next = fileById.get(partBtn.dataset.part);
+        if (next) show(next);
+        return;
+      }
+      const headBtn = e.target.closest(".part-group-head");
+      if (headBtn) {
+        const expanded = headBtn.getAttribute("aria-expanded") !== "false";
+        headBtn.setAttribute("aria-expanded", String(!expanded));
+        const chev = headBtn.querySelector(".chev");
+        if (chev) chev.textContent = expanded ? "▸" : "▾";
+        const grid = headBtn.nextElementSibling;
+        if (grid) grid.hidden = expanded;
+      }
+    });
+
+    const filterInput = document.getElementById("parts-filter");
+    const countEl = document.getElementById("parts-count");
+    const emptyEl = document.getElementById("parts-empty");
+    if (filterInput) {
+      const applyFilter = () => {
+        const q = filterInput.value;
+        const hasQ = !!q.trim();
+        let shown = 0;
+        partsEl.querySelectorAll("[data-part]").forEach((btn) => {
+          const match = matchesPartQuery(fileById.get(btn.dataset.part), btn.dataset.dir, q);
+          btn.hidden = !match;
+          if (match) shown++;
+        });
+        partsEl.querySelectorAll(".part-group").forEach((grp) => {
+          const all = grp.querySelectorAll("[data-part]");
+          const visible = [...all].filter((b) => !b.hidden).length;
+          grp.hidden = visible === 0;
+          const cnt = grp.querySelector(".part-group-count");
+          if (cnt) cnt.textContent = hasQ ? `${visible}/${all.length}` : String(all.length);
+          if (hasQ && visible > 0) {
+            const head = grp.querySelector(".part-group-head");
+            const grid = grp.querySelector(".parts-grid");
+            if (head) {
+              head.setAttribute("aria-expanded", "true");
+              const chev = head.querySelector(".chev");
+              if (chev) chev.textContent = "▾";
+            }
+            if (grid) grid.hidden = false;
+          }
+        });
+        if (countEl) countEl.textContent = hasQ ? `${shown} / ${stls.length}` : String(stls.length);
+        if (emptyEl) {
+          emptyEl.hidden = shown > 0;
+          if (!shown) emptyEl.textContent = `No parts match "${q.trim()}".`;
+        }
+      };
+      filterInput.addEventListener("input", applyFilter);
+      filterInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && filterInput.value) {
+          e.preventDefault();
+          filterInput.value = "";
+          applyFilter();
+        }
+      });
+    }
   }
-  show(keep);
+  if (initialStl) {
+    if (wantedId && partsEl) {
+      const activeBtn = partsEl.querySelector(`[data-part="${initialStl.id}"]`);
+      activeBtn?.scrollIntoView({ block: "nearest" });
+    }
+    show(initialStl);
+  }
 }
 
 // Pick an STL on this computer and upload it over the library file (same name).
