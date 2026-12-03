@@ -104,3 +104,12 @@ def test_slice_dialog_objects_use_orientation(tmp_path, monkeypatch):
     with pytest.raises(service.BadRequest):
         service.clean_orient({"Spacer/spacer.stl": [1, 2]})
     assert service.clean_orient({"Spacer/spacer.stl": list(OR.IDENTITY3)}) == {}
+
+
+def test_other_bed_only_for_projects_saved_for_another_printer():
+    from types import SimpleNamespace as NS
+    u1 = NS(model="Snapmaker U1")
+    assert service.other_bed(NS(kind="3mf", printer_model="Bambu Lab X1 Carbon"), u1)
+    assert not service.other_bed(NS(kind="3mf", printer_model="snapmaker u1"), u1)
+    assert not service.other_bed(NS(kind="3mf", printer_model=""), u1)
+    assert not service.other_bed(NS(kind="stl", printer_model=""), u1)
