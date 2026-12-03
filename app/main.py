@@ -70,6 +70,8 @@ def looks_like_stl(head: bytes, size: int) -> bool:
 RENDERED = ("stl", "gcode", "sliced3mf", "project3mf")
 
 
+BUILD_ID = f"{time.time():.0f}"
+
 SLICERS = ("snapmaker", "bambu")
 
 
@@ -276,7 +278,9 @@ def create_app(
 
     @app.get("/healthz")
     def healthz():
-        return {"ok": True, "version": __version__}
+        # build changes on every restart (each deploy), so open pages can
+        # notice they run old code and reload themselves.
+        return {"ok": True, "version": __version__, "build": BUILD_ID}
 
     # ------------------------------------------------------------ library
     def lib():

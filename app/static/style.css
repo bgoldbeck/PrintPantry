@@ -214,6 +214,9 @@ h2 { font-size: 1.25rem; margin: 32px 0 12px; }
 .viewer .preview-img { width: 100%; height: 100%; object-fit: contain; }
 
 .stl-panel { margin-top: 12px; margin-bottom: 0; padding: 14px 16px; }
+/* A model with project 3MFs but no STLs: its 3MFs fill the space under the picture. */
+.src-panel { margin-top: 12px; margin-bottom: 0; }
+.src-panel .fpick-list.many { max-height: clamp(240px, 48vh, 560px); }
 .parts-head {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   margin-bottom: 10px;

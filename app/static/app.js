@@ -744,6 +744,8 @@ async function modelPage(id) {
           ${partsHtml}
           <div class="stl-actions${stls.length > 1 ? " with-parts" : ""}" id="stl-actions"></div>
         </section>` : ""}
+        ${!stls.length && projects.length ? `<section class="panel src-panel"><h2>Editable source <span class="n">${plural(projects.length, "project 3MF")}</span></h2>
+          <div class="panel-tools">${slicerPicker()}</div>${filePicker(`src:${m.id}:all`, projects, projectFileHtml)}</section>` : ""}
       </div>
       <div>
         ${parametric.length ? `<section class="panel"><h2>Customizable <span class="n">${parametric.length > 1 ? plural(parametric.length, "source") : parametric[0].kind === "scad" ? "OpenSCAD" : "FreeCAD"}</span></h2>
@@ -752,8 +754,6 @@ async function modelPage(id) {
         ${printPanels || `<section class="panel"><h2>Print files</h2><p class="empty">Nothing sliced yet. ${slicerPrinters().length
           ? "Use a Slice button to slice it here, or save"
           : "Slice the model and save"} the <code>.gcode.3mf</code> (P1S) or <code>.gcode</code> (U1) into this model's folder.</p></section>`}
-        ${!stls.length && projects.length ? `<section class="panel"><h2>Editable source <span class="n">project 3MF</span></h2>
-          <div class="panel-tools">${slicerPicker()}</div>${filePicker(`src:${m.id}:all`, projects, projectFileHtml)}</section>` : ""}
         <section class="panel" id="history" hidden></section>
         ${images.length ? `<section class="panel"><h2>Pictures</h2><div class="gallery">${images.map((f) =>
           `<a href="${fileUrl(f.id)}" target="_blank" rel="noopener"><img loading="lazy" alt="${esc(f.name)}" src="${fileUrl(f.id)}"></a>`).join("")}</div></section>` : ""}
@@ -1550,7 +1550,23 @@ importBtn.addEventListener("click", () => openImport("", runningImport));
 watchImports();
 
 // ---------------------------------------------------------------- router
+// After a deploy, a tab left open keeps running the old code until it is
+// reloaded. Check (at most every 30 s, on page changes) and reload when the
+// server has restarted with new code.
+let bootBuild = null, buildCheckedAt = 0;
+async function reloadIfDeployed() {
+  if (Date.now() - buildCheckedAt < 30000) return false;
+  buildCheckedAt = Date.now();
+  try {
+    const { build } = await (await fetch("/healthz", { cache: "no-store" })).json();
+    if (bootBuild === null) bootBuild = build;
+    else if (build && build !== bootBuild) { location.reload(); return true; }
+  } catch { /* offline: carry on with this code */ }
+  return false;
+}
+
 async function route() {
+  if (await reloadIfDeployed()) return;
   if (cleanup) { cleanup(); cleanup = null; }
   const hash = decodeURIComponent(location.hash.slice(1) || "/");
   const [, kind, ...rest] = hash.split("/");
