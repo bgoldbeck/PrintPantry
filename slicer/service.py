@@ -958,8 +958,10 @@ def run_job(job: Job) -> None:
         # slicer lays the plate out again with that clearance.
         if placed:
             args += ["--arrange", "0", "--orient", "0"]
-        elif info.kind == "stl" or rebuild or (info.kind == "3mf" and not info.printer_model) or job.by_object:
-            args += ["--arrange", "1", "--orient", "0"]  # plain meshes: place them on this bed
+        elif info.kind == "stl" or rebuild or (info.kind == "3mf" and not info.printer_model) or job.by_object \
+                or other_bed(info, printer):
+            # plain meshes, or a project laid out on another printer's bed: place them on this bed
+            args += ["--arrange", "1", "--orient", "0"]
         args.append(str(inp))
         log.info("job %s: %s", job.id, " ".join(args))
         for _ in range(INVALID_TRIES):
@@ -973,9 +975,20 @@ def run_job(job: Job) -> None:
             job.log = (job.log + (proc.stderr or ""))[-LOG_KEEP:]
             shutil.rmtree(out, ignore_errors=True)
             out.mkdir()
+        if result.get("return_code") == CLI_PLATE_EMPTY and "--arrange" not in args and inp.suffix == ".3mf":
+            # The project's objects sit off this printer's bed (laid out for
+            # another bed, or a plate in the wrong place): arrange them here.
+            job.warnings.append("The project's objects weren't on this printer's bed, so the slicer placed them")
+            job.log = (job.log + (proc.stdout or "") + (proc.stderr or ""))[-LOG_KEEP:]
+            args[-1:-1] = ["--arrange", "1", "--orient", "0"]
+            proc, result, crashed = run_with_retries(job, args, work, out)
         job.log += (proc.stdout or "") + (proc.stderr or "")
         job.log = job.log[-LOG_KEEP:]  # --debug 2 is chatty; jobs stay in memory
         code = result.get("return_code", proc.returncode)
+        if code == CLI_PLATE_EMPTY:
+            raise RuntimeError(f"It doesn't fit on the {printer.name} bed: nothing on the plate is fully inside it, "
+                               "even after arranging. The model is probably bigger than the bed; pick a smaller "
+                               "size or scale it down.")
         if code != 0 or proc.returncode != 0:
             msg = result.get("error_string") or ""
             if crashed:
@@ -1108,11 +1121,17 @@ CRASH_TRIES = 3
 LOG_KEEP = 20000  # characters of slicer output kept per job
 INVALID_TRIES = 4
 CLI_INVALID_VALUES = -18
+CLI_PLATE_EMPTY = -50  # "One of the plate is empty or has no object fully inside it"
 
 
 def invalid_keys(stderr: str) -> list[str]:
     """Settings the CLI rejected ("key: value not in range [...]")."""
     return re.findall(r"^(\w+): .* not in range", stderr, re.M)
+
+
+def other_bed(info, printer: Printer) -> bool:
+    """A project 3MF saved for another printer: its object positions are for that bed."""
+    return bool(info.kind == "3mf" and info.printer_model and info.printer_model.lower() != printer.model.lower())
 
 
 def run_with_retries(job: Job, args: list[str], work: Path, out: Path):
