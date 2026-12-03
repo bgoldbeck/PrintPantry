@@ -344,15 +344,20 @@ async function searchPage(q) {
 // "Pot Ladle Clip_U1_plate_2.gcode" -> "Pot Ladle Clip"
 const sourceName = (name) => name.replace(/(\.gcode)?(\.3mf)?$/i, "").replace(/_(U1|P1S)(_plate_\d+)?$/i, "");
 
-function plateHtml(f, p, count, fallback) {
-  // Headless slicing writes no thumbnail: draw the plate from its toolpath.
+// The plate's picture: the slicer's own thumbnail, else (sliced files) one drawn
+// from the toolpath in the browser and stored on the NAS.
+function plateThumb(f, p, fallback = "") {
   const cols = Object.fromEntries((p.filaments || []).map((fl) => [fl.slot - 1, fl.color || "#e9a23b"]));
   const ver = `${Math.round(f.mtime || 0)}-${f.size || 0}`;
-  const thumb = p.has_thumbnail
+  return p.has_thumbnail
     ? `<img loading="lazy" alt="" src="/api/files/${f.id}/thumb?plate=${p.index}">`
     : ["gcode", "sliced3mf"].includes(f.kind)
       ? `<img loading="lazy" alt="" data-toolpath="${f.id}" data-plate="${p.index}" data-cols="${esc(JSON.stringify(cols))}" src="/api/files/${f.id}/thumb?plate=${p.index}&v=${ver}">`
       : fallback;
+}
+
+function plateHtml(f, p, count, fallback) {
+  const thumb = plateThumb(f, p, fallback);
   const facts = [fmtTime(p.seconds), fmtGrams(p.grams), costHtml(f.printer, p)].filter(Boolean).map((t) => `<span>${t}</span>`).join("");
   const sw = p.filaments.map((fl) => swatchHtml(fl.type, fl.color, fl.grams ? fmtGrams(fl.grams) : "", `Toolhead ${fl.slot}`)).join("");
   const title = [sourceName(f.name), printer(f.printer)?.name, count > 1 ? `Plate ${p.index} of ${count}` : ""].filter(Boolean).join(" · ");
@@ -471,6 +476,118 @@ function parametricFileHtml(f) {
     </div></div>`;
 }
 
+// ---------------------------------------------------------------- compact file lists
+// A model with many project 3MFs or print files (openGrid boards 2x2 .. 10x10)
+// used to repeat every button under every file. With two or more files we show
+// small preview tiles (filter + sort when long) and one card with the actions for
+// the selected file. A single file keeps its full card.
+const PICKERS = new Map(); // key -> { byId, detail }
+const PICKED = new Map(); // key -> selected file id, kept across re-renders
+const PICK_SORT = new Map(); // key -> sort id
+const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const PICK_SORTS = {
+  name: { label: "Name", cmp: (a, b) => natural.compare(a.name, b.name) },
+  newest: { label: "Newest", cmp: (a, b) => (b.mtime || 0) - (a.mtime || 0) || natural.compare(a.name, b.name) },
+  size: { label: "Largest", cmp: (a, b) => (b.size || 0) - (a.size || 0) || natural.compare(a.name, b.name) },
+};
+const PICK_FILTER_AT = 6;
+
+function pickTileThumb(f) {
+  const plates = f.plates || [];
+  const p = plates.find((x) => x.has_thumbnail) || (["gcode", "sliced3mf"].includes(f.kind) ? plates[0] : null);
+  return (p && plateThumb(f, p)) || `<span class="ph">${icon("cuboid")}</span>`;
+}
+
+function pickTileMeta(f) {
+  const plates = f.plates || [];
+  if (f.kind === "gcode" || f.kind === "sliced3mf") {
+    const sec = plates.reduce((t, p) => t + (p.seconds || 0), 0);
+    const g = plates.reduce((t, p) => t + (p.grams || 0), 0);
+    return [sec ? fmtTime(sec) : "", g ? fmtGrams(g) : ""].filter(Boolean).join(" · ") || fmtSize(f.size);
+  }
+  return [plates.length > 1 ? plural(plates.length, "plate") : "", fmtSize(f.size)].filter(Boolean).join(" · ");
+}
+
+const pickLabel = (f) => f.name.replace(/(\.gcode)?(\.3mf)?$/i, "");
+
+function filePicker(key, files, detail, defaultSort = "name") {
+  if (files.length < 2) return files.map(detail).join("");
+  const sortId = PICK_SORT.get(key) || defaultSort;
+  const sorted = [...files].sort(PICK_SORTS[sortId].cmp);
+  const sel = sorted.find((f) => f.id === PICKED.get(key)) || sorted[0];
+  PICKERS.set(key, { byId: new Map(files.map((f) => [f.id, f])), detail });
+  return `<div class="fpick" data-fpick="${esc(key)}">
+    <div class="fpick-tools">
+      ${files.length >= PICK_FILTER_AT
+        ? `<input type="search" class="fpick-filter" placeholder="Filter ${files.length} files…" aria-label="Filter files" autocomplete="off">`
+        : ""}
+      <label class="fpick-sort-l">Sort <select class="fpick-sort" aria-label="Sort files">${Object.entries(PICK_SORTS).map(([id, o]) =>
+        `<option value="${id}"${id === sortId ? " selected" : ""}>${o.label}</option>`).join("")}</select></label>
+    </div>
+    <div class="fpick-list${files.length > 8 ? " many" : ""}" role="listbox" aria-label="Files">
+      ${sorted.map((f) => `<button type="button" class="fpick-tile" role="option" data-pick="${f.id}" aria-selected="${f.id === sel.id}" title="${esc(f.name)}">
+        <span class="fpick-thumb">${pickTileThumb(f)}</span>
+        <span class="fpick-name">${esc(pickLabel(f))}</span>
+        <span class="fpick-meta">${esc(pickTileMeta(f))}</span>
+      </button>`).join("")}
+    </div>
+    <p class="empty fpick-empty" hidden>No files match.</p>
+    <div class="fpick-detail">${detail(sel)}</div>
+  </div>`;
+}
+
+function pickFile(tile) {
+  const box = tile.closest("[data-fpick]");
+  const picker = PICKERS.get(box?.dataset.fpick);
+  const f = picker?.byId.get(tile.dataset.pick);
+  if (!f) return;
+  PICKED.set(box.dataset.fpick, f.id);
+  box.querySelectorAll("[data-pick]").forEach((t) => t.setAttribute("aria-selected", String(t === tile)));
+  const detail = box.querySelector(".fpick-detail");
+  detail.innerHTML = picker.detail(f);
+  hydrateToolpathThumbs(detail);
+}
+
+view.addEventListener("click", (e) => {
+  const tile = e.target.closest("[data-pick]");
+  if (tile) pickFile(tile);
+});
+view.addEventListener("input", (e) => {
+  if (!e.target.classList.contains("fpick-filter")) return;
+  const box = e.target.closest("[data-fpick]");
+  const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  box.querySelectorAll("[data-pick]").forEach((t) => {
+    const name = (t.getAttribute("title") || "").toLowerCase();
+    t.hidden = !words.every((w) => name.includes(w));
+    if (!t.hidden) shown++;
+  });
+  const empty = box.querySelector(".fpick-empty");
+  empty.hidden = shown > 0;
+  empty.textContent = `No files match "${e.target.value.trim()}".`;
+});
+view.addEventListener("change", (e) => {
+  if (!e.target.classList.contains("fpick-sort")) return;
+  const box = e.target.closest("[data-fpick]");
+  const picker = PICKERS.get(box.dataset.fpick);
+  PICK_SORT.set(box.dataset.fpick, e.target.value);
+  const list = box.querySelector(".fpick-list");
+  const cmp = PICK_SORTS[e.target.value].cmp;
+  [...list.children].sort((a, b) => cmp(picker.byId.get(a.dataset.pick), picker.byId.get(b.dataset.pick)))
+    .forEach((t) => list.appendChild(t));
+});
+view.addEventListener("keydown", (e) => {
+  const tile = e.target.closest?.("[data-pick]");
+  if (!tile || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+  const tiles = [...tile.parentElement.querySelectorAll("[data-pick]:not([hidden])")];
+  const i = tiles.indexOf(tile);
+  const cols = Math.max(1, Math.round(tile.parentElement.clientWidth / (tile.offsetWidth || 1)));
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key];
+  const j = e.key === "Home" ? 0 : e.key === "End" ? tiles.length - 1 : Math.min(tiles.length - 1, Math.max(0, i + step));
+  e.preventDefault();
+  if (tiles[j] && j !== i) { tiles[j].focus(); pickFile(tiles[j]); }
+});
+
 // What history rows need from the rest of the UI.
 async function historyCtx(models) {
   const printers = await loadPrinters();
@@ -555,7 +672,7 @@ async function modelPage(id) {
   const printPanels = [...groups.entries()].filter(([, fs]) => fs.length).map(([pid, fs]) => {
     const p = printer(pid);
     return `<section class="panel"><h2>${p ? `<span class="badge printer" style="--c:${p.color}">${esc(p.name)}</span>` : "Other printers"}
-      <span class="n">${plural(fs.length, "file")}</span></h2>${fs.map((f) => slicedFileHtml(f, plateFallback)).join("")}</section>`;
+      <span class="n">${plural(fs.length, "file")}</span></h2>${filePicker(`print:${m.id}:${pid}`, fs, (f) => slicedFileHtml(f, plateFallback), "newest")}</section>`;
   }).join("");
 
   const cats = (LIB.categories || []);
@@ -598,7 +715,7 @@ async function modelPage(id) {
           ? "Use a Slice button to slice it here, or save"
           : "Slice the model and save"} the <code>.gcode.3mf</code> (P1S) or <code>.gcode</code> (U1) into this model's folder.</p></section>`}
         ${!stls.length && projects.length ? `<section class="panel"><h2>Editable source <span class="n">project 3MF</span></h2>
-          <div class="panel-tools">${slicerPicker()}</div>${projects.map(projectFileHtml).join("")}</section>` : ""}
+          <div class="panel-tools">${slicerPicker()}</div>${filePicker(`src:${m.id}:all`, projects, projectFileHtml)}</section>` : ""}
         <section class="panel" id="history" hidden></section>
         ${images.length ? `<section class="panel"><h2>Pictures</h2><div class="gallery">${images.map((f) =>
           `<a href="${fileUrl(f.id)}" target="_blank" rel="noopener"><img loading="lazy" alt="${esc(f.name)}" src="${fileUrl(f.id)}"></a>`).join("")}</div></section>` : ""}
@@ -867,10 +984,11 @@ async function modelPage(id) {
     const mine = (links[f.id]?.projects || []).map((pid) => projects.find((p) => p.id === pid)).filter(Boolean);
     sources.innerHTML = `<h2>Editable source <span class="n">${stls.length > 1 ? `for ${esc(f.name)}${mine.length ? " · " : ""}` : ""}${mine.length ? plural(mine.length, "project 3MF") : ""}</span></h2>
       <div class="panel-tools">${slicerPicker()}</div>
-      ${mine.length ? mine.map(projectFileHtml).join("")
+      ${mine.length ? filePicker(`src:${m.id}:${f.id}`, mine, projectFileHtml)
         : `<p class="empty">No project 3MF for this STL yet. Press <strong>Create New Source</strong> to open it in your slicer,
            then save the project next to the STL.</p>`}
-      ${unlinked.length ? `<h3 class="sub-head">Other project files in this model</h3>${unlinked.map(projectFileHtml).join("")}` : ""}`;
+      ${unlinked.length ? `<h3 class="sub-head">Other project files in this model</h3>${filePicker(`src:${m.id}:other`, unlinked, projectFileHtml)}` : ""}`;
+    hydrateToolpathThumbs(sources);
   }
   async function show(f) {
     const loading = document.getElementById("viewer-loading");
