@@ -20,7 +20,49 @@ function note(text) {
   setTimeout(() => el.remove(), 6000);
 }
 
-const MATERIALS = ["PLA", "PLA+", "PETG", "ABS", "ASA", "TPU", "PA", "PC", "PVA", "Other"];
+// Material and brand pickers in the Add / Edit spool dialog. Each entry starts
+// with the plain type the U1 and P1S report (PLA, PETG, ...), so a spool still
+// matches its toolhead whichever variant is picked.
+const MATERIAL_GROUPS = [
+  ["PLA", ["PLA", "PLA+", "PLA Basic", "PLA Matte", "PLA Silk", "PLA Silk+", "PLA Metal", "PLA Marble", "PLA Wood",
+    "PLA Glow", "PLA Galaxy", "PLA Sparkle", "PLA Translucent", "PLA Tough", "PLA HS", "PLA-CF", "PLA Aero"]],
+  ["PETG", ["PETG", "PETG HF", "PETG Translucent", "PETG-CF", "PETG-GF", "PET-CF"]],
+  ["ABS / ASA", ["ABS", "ABS-GF", "ASA", "ASA Aero", "ASA-CF"]],
+  ["Flexible", ["TPU", "TPU 95A", "TPU 90A", "TPU 85A", "TPU 68D", "TPU for AMS"]],
+  ["Engineering", ["PC", "PC FR", "PA", "PA6", "PA-CF", "PA6-CF", "PA6-GF", "PAHT-CF", "PET-GF", "PPS", "PPS-CF", "PPA-CF"]],
+  ["Support", ["PVA", "BVOH", "HIPS", "Support for PLA", "Support for PA/PET"]],
+];
+const BRANDS = ["Snapmaker", "Bambu Lab", "Polymaker", "eSun", "Elegoo", "Sunlu", "Overture", "Prusament", "Hatchbox",
+  "Inland", "Jayo", "Kingroon", "Creality", "Anycubic", "Eryone", "Geeetech", "ColorFabb", "Fiberlogy", "Fillamentum",
+  "Atomic", "Proto-pasta", "Amolen", "Ziro", "Tinmorry"];
+let KNOWN_BRANDS = []; // brands already on spools, so a custom one is offered next time
+
+// A <select> with a fixed list plus "Other..." that shows a text box for anything else.
+function pickerHtml(name, value, groups, { none = "", required = false, placeholder = "" } = {}) {
+  const cur = String(value || "").trim();
+  const all = groups.flatMap(([, list]) => list);
+  const hit = all.find((x) => x.toUpperCase() === cur.toUpperCase());
+  const custom = cur && !hit;
+  const opt = (x) => `<option value="${esc(x)}"${hit === x ? " selected" : ""}>${esc(x)}</option>`;
+  return `<span class="picker" data-picker="${name}">
+      <select data-pick${required ? " required" : ""}>
+        ${required ? `<option value="" disabled${cur ? "" : " selected"}>Choose...</option>` : `<option value=""${cur ? "" : " selected"}>${esc(none)}</option>`}
+        ${groups.map(([label, list]) => (label ? `<optgroup label="${esc(label)}">${list.map(opt).join("")}</optgroup>` : list.map(opt).join(""))).join("")}
+        <option value="__other"${custom ? " selected" : ""}>Other...</option>
+      </select>
+      <input name="${name}" value="${esc(hit || cur)}" placeholder="${esc(placeholder)}"${custom ? "" : " hidden"}${required ? " required" : ""}>
+    </span>`;
+}
+
+function wirePicker(root) {
+  const sel = root.querySelector("[data-pick]");
+  const box = root.querySelector("input");
+  sel.onchange = () => {
+    const other = sel.value === "__other";
+    box.hidden = !other;
+    if (other) { box.value = ""; box.focus(); } else box.value = sel.value;
+  };
+}
 const PRINTER_NAMES = { u1: "Snapmaker U1", p1s: "Bambu P1S" };
 
 // ---------------------------------------------------------------- cost estimates
@@ -120,6 +162,8 @@ export async function spoolsPage(view, printers) {
         <div><button class="small">Save</button> <span class="hint" data-saved></span></div>
       </form>`;
     const byId = Object.fromEntries(data.spools.map((s) => [s.id, s]));
+    KNOWN_BRANDS = [...new Set(data.spools.map((s) => (s.vendor || "").trim()).filter(Boolean))]
+      .filter((b) => !BRANDS.some((x) => x.toUpperCase() === b.toUpperCase())).sort();
     view.querySelector("[data-add]").onclick = () => editDialog(null, paint);
     view.querySelector("[data-archived]").onclick = () => { showArchived = !showArchived; paint(); };
     view.querySelectorAll(".spool").forEach((el) => {
@@ -160,9 +204,10 @@ function editDialog(s, done) {
   const v = s || { total_g: 1000, empty_g: 200, material: "PLA", auto: true };
   const dlg = dialog(`<h2>${s ? "Edit spool" : "Add spool"}</h2>
     <form class="spool-form" method="dialog">
-      <label>Brand <input name="vendor" value="${esc(v.vendor || "")}" placeholder="Snapmaker, Bambu, eSun..."></label>
-      <label>Material <input name="material" list="materials" value="${esc(v.material || "")}" required></label>
-      <datalist id="materials">${MATERIALS.map((m) => `<option value="${m}">`).join("")}</datalist>
+      <label>Brand ${pickerHtml("vendor", v.vendor, [["", [...new Set([...BRANDS, ...KNOWN_BRANDS])]]],
+        { none: "No brand / unknown", placeholder: "Brand name" })}</label>
+      <label>Material ${pickerHtml("material", v.material || "PLA", MATERIAL_GROUPS,
+        { required: true, placeholder: "e.g. PLA Glow, PEEK" })}</label>
       <label>Colour <input name="color" type="color" value="${esc(v.color || "#FFFFFF")}"></label>
       <label>Name <input name="name" value="${esc(v.name || "")}" placeholder="optional, e.g. Matte Black"></label>
       <label>Filament on a full spool (g) <input name="total_g" type="number" min="1" step="1" value="${v.total_g}"></label>
@@ -176,6 +221,7 @@ function editDialog(s, done) {
         <button type="button" class="ghost" data-close>Cancel</button><button>Save</button></div>
     </form>`);
   const form = dlg.querySelector("form");
+  form.querySelectorAll("[data-picker]").forEach(wirePicker);
   form.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
