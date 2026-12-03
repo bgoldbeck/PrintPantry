@@ -1456,3 +1456,47 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .info-tip { display: inline-grid; place-items: center; width: 1.15em; height: 1.15em; margin-left: 2px; border-radius: 50%;
   font-size: .85em; font-weight: 600; color: var(--ink-2); cursor: help; vertical-align: 1px; }
 .info-tip:hover, .info-tip:focus-visible { color: var(--ink); background: var(--surface-2); outline: none; }
+
+/* Compact file lists: preview tiles + one action card for the selected file. */
+.fpick { display: grid; gap: 10px; }
+.fpick-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fpick-filter {
+  flex: 1 1 160px; min-width: 120px; padding: 5px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: .88rem;
+}
+.fpick-filter:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fpick-sort-l { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: .85rem; margin-left: auto; }
+.fpick-sort { padding: 3px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: .85rem; }
+.fpick-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px;
+}
+.fpick-list.many {
+  max-height: clamp(180px, 34vh, 330px); overflow-y: auto; padding: 2px 4px 2px 2px;
+}
+.fpick-list [hidden] { display: none !important; }
+.fpick-tile {
+  display: grid; grid-template-rows: auto auto auto; justify-items: center; gap: 3px;
+  width: 100%; padding: 6px 6px 7px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+  font-size: .8rem; font-weight: 600; line-height: 1.2; text-align: center; white-space: normal;
+  transition: border-color .12s ease, background .12s ease;
+}
+.fpick-tile:hover { border-color: var(--ink-2); background: var(--surface-2); filter: none; }
+.fpick-tile[aria-selected="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.fpick-thumb {
+  display: grid; place-items: center; width: 100%; aspect-ratio: 1; max-height: 92px;
+  border-radius: 8px; background: var(--viewer-bg); overflow: hidden; color: var(--ink-2);
+}
+.fpick-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.fpick-thumb .ph svg { width: 28px; height: 28px; opacity: .6; }
+.fpick-name { overflow-wrap: anywhere; }
+.fpick-meta { color: var(--ink-2); font-size: .72rem; font-weight: 500; }
+.fpick-empty { font-size: .9rem; margin: 0; }
+.fpick-detail {
+  border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--surface);
+}
+.fpick-detail .file { border-top: 0; padding: 0; }
