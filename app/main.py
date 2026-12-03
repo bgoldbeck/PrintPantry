@@ -64,9 +64,10 @@ def looks_like_stl(head: bytes, size: int) -> bool:
         if count and 84 + 50 * count == size:
             return True
     return head.lstrip().lower().startswith(b"solid")
-# Files whose picture the browser renders and stores: STLs, and sliced files
-# without their own thumbnail (drawn from the toolpath).
-RENDERED = ("stl", "gcode", "sliced3mf")
+# Files whose picture the browser renders and stores: STLs, sliced files
+# without their own thumbnail (drawn from the toolpath), and project 3MFs
+# without a plate picture (drawn from their meshes).
+RENDERED = ("stl", "gcode", "sliced3mf", "project3mf")
 
 
 SLICERS = ("snapmaker", "bambu")
@@ -901,7 +902,7 @@ def create_app(
         """The browser renders STL previews (and pictures of sliced toolpaths) once and stores them here."""
         f, _ = resolve(file_id)
         if f.kind not in RENDERED:
-            raise HTTPException(400, "Only STL and sliced-file previews can be stored")
+            raise HTTPException(400, "Only STL, project and sliced-file previews can be stored")
         body = await request.body()
         if len(body) > MAX_RENDER_BYTES or not body.startswith(b"\x89PNG\r\n\x1a\n"):
             raise HTTPException(400, "Expected a PNG under 2 MB")

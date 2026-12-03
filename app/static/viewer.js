@@ -20,7 +20,9 @@ function prepareGeometry(geometry) {
   box.getCenter(center);
   geometry.translate(-center.x, -box.min.y, -center.z); // sit on the bed, centred
   geometry.computeBoundingBox();
-  if (!geometry.attributes.normal) geometry.computeVertexNormals();
+  // Always from the triangles: some STLs (merged or exported by some tools)
+  // store all-zero facet normals, which light as solid black.
+  geometry.computeVertexNormals();
   const size = new THREE.Vector3();
   geometry.boundingBox.getSize(size);
   return size;
@@ -223,6 +225,36 @@ let thumbRenderer = null;
 let queue = Promise.resolve();
 
 export function renderThumbnail(url, color = "#e9a23b", px = 384) {
+  return renderGeometry(() => loader.loadAsync(url), color, px);
+}
+
+// A project 3MF without a plate picture: its pieces from
+// /api/slicer/objects/mesh (uint32 count, then per piece uint32 triangles and
+// 9 float32 each, mm, Z up) drawn as one model.
+export function renderMeshThumbnail(buffer, color = "#e9a23b", px = 384) {
+  return renderGeometry(async () => {
+    const dv = new DataView(buffer);
+    let off = 0;
+    const count = dv.getUint32(off, true); off += 4;
+    const parts = [];
+    let total = 0;
+    for (let i = 0; i < count; i++) {
+      const n = dv.getUint32(off, true); off += 4;
+      parts.push(new Float32Array(buffer.slice(off, off + n * 36)));
+      off += n * 36;
+      total += n * 9;
+    }
+    if (!total) throw new Error("no triangles");
+    const pos = new Float32Array(total);
+    let k = 0;
+    for (const p of parts) { pos.set(p, k); k += p.length; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    return g;
+  }, color, px);
+}
+
+function renderGeometry(getGeometry, color, px) {
   // Serialise: one off-screen WebGL context, one model at a time.
   const job = queue.then(async () => {
     if (!thumbRenderer) {
@@ -230,7 +262,7 @@ export function renderThumbnail(url, color = "#e9a23b", px = 384) {
     }
     thumbRenderer.setPixelRatio(1);
     thumbRenderer.setSize(px, px, false);
-    const geometry = await loader.loadAsync(url);
+    const geometry = await getGeometry();
     const size = prepareGeometry(geometry);
     const { scene, material } = buildScene(new THREE.Color(color));
     const mesh = new THREE.Mesh(geometry, material);

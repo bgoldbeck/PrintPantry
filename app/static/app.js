@@ -7,7 +7,7 @@
 //   #/history          every print, on every printer
 //   #/spools           spool inventory and cost settings
 //   #/settings         remembered temperatures per filament and plate
-import { createViewer, renderThumbnail, renderToolpathThumbnail, mulM, turnM, downM, isIdentity, IDENTITY3 } from "./viewer.js";
+import { createViewer, renderThumbnail, renderMeshThumbnail, renderToolpathThumbnail, mulM, turnM, downM, isIdentity, IDENTITY3 } from "./viewer.js";
 import { canPrintOn, loadPrinters, openPrintDialog, printerById, printersPage, startPrinterDock, startPrinterStrip, stateBadge } from "./printers.js";
 import { loadSlicer, openSliceDialog, slicerPrinters } from "./slicing.js";
 import { openCustomizeDialog } from "./parametric.js";
@@ -110,6 +110,7 @@ function modelCard(m, showCategory = false) {
 // toolpath) once in the browser and store it, so the card shows that plate and
 // not the model's general picture.
 function hydrateToolpathThumbs(root) {
+  hydrateMeshThumbs(root);
   root.querySelectorAll("img[data-toolpath]").forEach((img) => {
     img.addEventListener("error", async () => {
       const id = img.dataset.toolpath, plate = img.dataset.plate || 1;
@@ -132,6 +133,38 @@ function hydrateToolpathThumbs(root) {
       } catch (e) {
         console.warn("toolpath picture failed", id, e);
       }
+    }, { once: true });
+  });
+}
+
+// Project 3MFs without a plate picture (made by tools that save none, or
+// plain 3MF exports): draw their meshes once in the browser and store it.
+let meshQueue = Promise.resolve();
+function hydrateMeshThumbs(root) {
+  root.querySelectorAll("img[data-mesh]").forEach((img) => {
+    img.addEventListener("error", () => {
+      const id = img.dataset.mesh;
+      img.removeAttribute("data-mesh");
+      const ph = document.createElement("span");
+      ph.className = "ph";
+      ph.innerHTML = icon("cuboid");
+      img.replaceWith(ph);
+      // One at a time: the slicer reads each project's meshes.
+      meshQueue = meshQueue.then(async () => {
+        try {
+          const res = await fetch(`/api/slicer/objects/mesh?file_id=${encodeURIComponent(id)}&extra=&auto=0`);
+          if (!res.ok) throw new Error(`mesh ${res.status}`);
+          const blob = await renderMeshThumbnail(await res.arrayBuffer());
+          if (!blob) return;
+          const pic = document.createElement("img");
+          pic.alt = "";
+          pic.src = URL.createObjectURL(blob);
+          ph.replaceWith(pic);
+          fetch(`/api/files/${id}/thumb?plate=1`, { method: "PUT", body: blob, headers: { "Content-Type": "image/png" } });
+        } catch (e) {
+          console.warn("project picture failed", id, e);
+        }
+      });
     }, { once: true });
   });
 }
@@ -495,7 +528,12 @@ const PICK_FILTER_AT = 6;
 function pickTileThumb(f) {
   const plates = f.plates || [];
   const p = plates.find((x) => x.has_thumbnail) || (["gcode", "sliced3mf"].includes(f.kind) ? plates[0] : null);
-  return (p && plateThumb(f, p)) || `<span class="ph">${icon("cuboid")}</span>`;
+  if (p) return plateThumb(f, p);
+  if (f.kind === "project3mf") {
+    const ver = `${Math.round(f.mtime || 0)}-${f.size || 0}`;
+    return `<img loading="lazy" alt="" data-mesh="${f.id}" src="/api/files/${f.id}/thumb?plate=1&v=${ver}">`;
+  }
+  return `<span class="ph">${icon("cuboid")}</span>`;
 }
 
 function pickTileMeta(f) {
