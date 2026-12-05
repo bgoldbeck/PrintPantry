@@ -350,11 +350,35 @@ def group_details(bodies: list[array]) -> list[tuple[str | None, array]]:
     return out
 
 
+PARAMETRIC_SUFFIXES = (".fcstd", ".scad")
+
+
+def made_by_customize(path: Path) -> bool:
+    """True for an STL the Customize dialog made from a FreeCAD/OpenSCAD file:
+    it sits in a "generated" folder, or is named "<source> - <variant>..."
+    next to its source. Each such STL is one part of the design (letters of a
+    sign, a whole clip), so it is one piece, never split into its bodies."""
+    if path.parent.name.lower() == "generated":
+        return True
+    try:
+        sources = [p.stem.lower() for p in path.parent.iterdir() if p.suffix.lower() in PARAMETRIC_SUFFIXES]
+    except OSError:
+        return False
+    name = path.stem.lower()
+    return any(name.startswith(f"{s} - ") for s in sources)
+
+
 def stl_items(paths: list[Path], start: int = 0) -> list[Item]:
     """Items of STLs; keys count files from ``start`` (after a 3MF it's 1)."""
     items = []
     for i, path in enumerate(paths, start=start):
-        pieces = group_details(stl_bodies(path))
+        bodies = stl_bodies(path)
+        if len(bodies) > 1 and made_by_customize(path):
+            whole = array("f")
+            for b in bodies:
+                whole.extend(b)
+            bodies = [whole]
+        pieces = group_details(bodies)
         stem = path.stem
         if len(pieces) == 1:
             tris = pieces[0][1]
