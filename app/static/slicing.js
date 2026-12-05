@@ -152,7 +152,7 @@ export function customizePartners(file, siblings) {
   const p = part.trim().toLowerCase();
   return siblings.filter((s) => {
     const x = CUSTOM_PART.exec(s.name || "");
-    if (!x || x[1] !== stem) return false;
+    if (s.id === file.id || !x || x[1] !== stem) return false;
     const q = x[2].trim().toLowerCase();
     return p.length >= 3 && q.length >= 3 && p.slice(0, 3) === q.slice(0, 3);
   });
@@ -564,7 +564,13 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   // "... - SignBase.stl") go on the plate together, in place, so the letters
   // print on their backplate. Same rule as the Customize dialog's guess: part
   // names sharing a 3+ letter start belong together; a "Clip" does not.
-  if (!kit && isStl && !savedPlate?.together?.length) customizePartners(file, siblings).forEach((s) => objs.together.add(s.id));
+  // ctx.with: the model page's "Slice ... together" button; ctx.alone: its "Slice only this".
+  if (ctx.with) {
+    objs.together.clear();
+    ctx.with.filter((id) => siblings.some((x) => x.id === id)).forEach((id) => objs.together.add(id));
+    objs.keep = true;
+  } else if (ctx.alone) objs.together.clear();
+  else if (!kit && isStl && !savedPlate?.together?.length) customizePartners(file, siblings).forEach((s) => objs.together.add(s.id));
 
   // Filament rows: as many as the highest toolhead in use (a 3MF keeps all its own).
   function syncRows() {
