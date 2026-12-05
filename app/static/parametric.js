@@ -81,7 +81,9 @@ function guessCombine(parts) {
   }
   return best.map((p) => p.name);
 }
-const PARTS_KEY = "pp.param.parts2";  // v2: parts in the set no longer default to their own STL
+// v2: parts in the set no longer default to their own STL. v3: new parts
+// (clamp mount) were added to the sign, so older picks start over.
+const PARTS_KEY = "pp.param.parts3";
 function loadParts(fileId) {
   try { return JSON.parse(localStorage.getItem(PARTS_KEY) || "{}")[fileId] || null; } catch { return null; }
 }
@@ -124,8 +126,11 @@ export async function openCustomizeDialog(file, onDone) {
   const allParts = info.parts.map((p) => p.name);
   const savedParts = loadParts(file.id);
   const partChoice = {
-    combine: (savedParts?.combine || guessCombine(info.parts)).filter((n) => allParts.includes(n)),
+    combine: (savedParts?.combine || []).filter((n) => allParts.includes(n)),
   };
+  // Nothing (or one part) put together: start from the guess, so a sign's
+  // letters and backplate come out as one object unless unticked on purpose.
+  if (partChoice.combine.length < 2) partChoice.combine = guessCombine(info.parts);
   // Parts printed together come out as one object (STL + multi-colour 3MF), so
   // by default only the parts left out of it get an STL of their own.
   partChoice.stl = (savedParts?.stl || allParts.filter((n) => !partChoice.combine.includes(n))).filter((n) => allParts.includes(n));

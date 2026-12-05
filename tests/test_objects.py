@@ -448,3 +448,20 @@ def test_submit_scale(lib, monkeypatch):
     u1 = service.PRINTERS["u1"]
     assert service.output_name(Path("Clip.stl"), u1, None, 1, (1.5, 1.5, 1.5)) == f"Clip 150%_{u1.tag}.gcode"
     assert service.output_name(Path("Clip.stl"), u1, None, 2, (2, 1, 1)) == f"Clip 200x100x100% x2_{u1.tag}.gcode"
+
+
+def test_customize_stl_is_one_piece(tmp_path):
+    # Letters of a sign made by Customize: one piece, not a body per letter.
+    gen = tmp_path / "generated"
+    gen.mkdir()
+    letters = sum((cube(x=20 * n) for n in range(6)), [])
+    p = write_stl(gen / "ShelfSign - custom - SignWhite.stl", letters)
+    items = O.stl_items([p])
+    assert [i.name for i in items] == ["ShelfSign - custom - SignWhite"]
+    assert items[0].triangles == 6 * 12
+    # Beside its source file counts too; an unrelated STL still splits.
+    (tmp_path / "ShelfSign.FCStd").write_bytes(b"")
+    beside = write_stl(tmp_path / "ShelfSign - big - SignWhite.stl", letters)
+    assert len(O.stl_items([beside])) == 1
+    other = write_stl(tmp_path / "set.stl", letters)
+    assert len(O.stl_items([other])) == 6

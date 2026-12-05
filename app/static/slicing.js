@@ -144,6 +144,20 @@ function watchInBackground(job, onDone) {
   setTimeout(poll, 1500);
 }
 
+const CUSTOM_PART = /^(.+ - .+) - ([^-]+?)\.stl$/i;
+export function customizePartners(file, siblings) {
+  const m = CUSTOM_PART.exec(file.name || "");
+  if (!m) return [];
+  const [, stem, part] = m;
+  const p = part.trim().toLowerCase();
+  return siblings.filter((s) => {
+    const x = CUSTOM_PART.exec(s.name || "");
+    if (!x || x[1] !== stem) return false;
+    const q = x[2].trim().toLowerCase();
+    return p.length >= 3 && q.length >= 3 && p.slice(0, 3) === q.slice(0, 3);
+  });
+}
+
 export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   const dlg = document.createElement("dialog");
   dlg.className = "slice-dialog";
@@ -546,6 +560,11 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   }
   const savedPlate = (() => { try { return JSON.parse(localStorage.getItem(PLATE_KEY) || "{}")[file.id] || null; } catch { return null; } })();
   if (savedPlate && !kit) savedPlate.together.filter((id) => siblings.some((x) => x.id === id)).forEach((id) => objs.together.add(id));
+  // Parts of one Customize design ("Sign - custom - SignWhite.stl" with
+  // "... - SignBase.stl") go on the plate together, in place, so the letters
+  // print on their backplate. Same rule as the Customize dialog's guess: part
+  // names sharing a 3+ letter start belong together; a "Clip" does not.
+  if (!kit && isStl && !savedPlate?.together?.length) customizePartners(file, siblings).forEach((s) => objs.together.add(s.id));
 
   // Filament rows: as many as the highest toolhead in use (a 3MF keeps all its own).
   function syncRows() {
