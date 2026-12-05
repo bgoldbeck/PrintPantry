@@ -9,7 +9,7 @@
 //   #/settings         remembered temperatures per filament and plate
 import { createViewer, renderThumbnail, renderMeshThumbnail, renderToolpathThumbnail, mulM, turnM, downM, isIdentity, IDENTITY3 } from "./viewer.js";
 import { canPrintOn, loadPrinters, openPrintDialog, printerById, printersPage, startPrinterDock, startPrinterStrip, stateBadge } from "./printers.js";
-import { loadSlicer, openSliceDialog, slicerPrinters } from "./slicing.js";
+import { customizePartners, loadSlicer, openSliceDialog, slicerPrinters } from "./slicing.js";
 import { openCustomizeDialog } from "./parametric.js";
 import { swatchHtml } from "./filament.js";
 import { historyPage, historyPanel } from "./history.js";
@@ -664,6 +664,8 @@ async function modelPage(id) {
     const hasOrient = !!orients[f.id];
     const tip = `${dir ? `${dir}/` : ""}${f.name} · ${fmtSize(f.size)}${hasProj ? " · Has project 3MF" : ""}${hasOrient ? " · Saved orientation" : ""}`;
     return `<button type="button" class="part-btn" data-part="${f.id}" data-dir="${esc(dir)}" aria-pressed="${f.id === selectedId}" title="${esc(tip)}">
+      <span class="part-tick" data-tick role="checkbox" aria-checked="false" aria-label="Slice ${esc(stlStem(f.name))} with the selected part"
+        title="Tick to slice this part together with the selected one (or Ctrl+click the tile)"></span>
       <span class="part-name">${esc(stlStem(f.name))}</span>
       <span class="part-meta">
         <span class="part-orient" title="Saved print orientation"${hasOrient ? "" : " hidden"}></span>
@@ -803,7 +805,9 @@ async function modelPage(id) {
     if (!b) return;
     const f = m.files.find((x) => x.id === b.dataset.slice);
     if (f) openSliceDialog(f, b.dataset.printer, async () => { await refreshLibrary(); route(); },
-      { siblings: m.files.filter((x) => x.kind === "stl" && x.id !== f.id) });
+      { siblings: m.files.filter((x) => x.kind === "stl" && x.id !== f.id),
+        with: b.dataset.with ? b.dataset.with.split(",") : null,
+        alone: !!b.dataset.alone });
   });
 
   const catSelect = document.getElementById("cat-select");
@@ -1028,14 +1032,43 @@ async function modelPage(id) {
       ${unlinked.length ? `<h3 class="sub-head">Other project files in this model</h3>${filePicker(`src:${m.id}:other`, unlinked, projectFileHtml)}` : ""}`;
     hydrateToolpathThumbs(sources);
   }
+  let onPlate = new Set();
+  const partName = (x) => stlStem(x.name).split(" - ").pop();
+  function sliceRowHtml(f) {
+    const others = stls.filter((x) => x.id !== f.id && onPlate.has(x.id));
+    if (!others.length) {
+      return links[f.id]?.projects?.length ? "" : sliceButtons(f).replaceAll('class="small"', 'class="small ghost"');
+    }
+    const names = [f, ...others].map(partName).join(" + ");
+    return slicerPrinters().map((p, i) =>
+      `<button class="small${i ? " ghost" : ""}" data-slice="${f.id}" data-with="${others.map((x) => x.id).join(",")}" data-printer="${p.id}"
+        title="Put ${esc(names)} on the plate together, in place, and pick a colour for each">Slice ${esc(names)} together · ${esc(p.name)}</button>`).join("")
+      + slicerPrinters().map((p) => `<button class="small ghost" data-slice="${f.id}" data-alone="1" data-printer="${p.id}" title="Slice only ${esc(f.name)}">Only ${esc(partName(f))} · ${esc(p.name)}</button>`).join("");
+  }
+  function paintTicks() {
+    partsEl?.querySelectorAll("[data-part]").forEach((btn) => {
+      const on = onPlate.has(btn.dataset.part);
+      btn.classList.toggle("on-plate", on);
+      btn.querySelector("[data-tick]")?.setAttribute("aria-checked", String(on));
+    });
+  }
+  function toggleOnPlate(id) {
+    if (!current || id === current.id) return;
+    if (onPlate.has(id)) onPlate.delete(id); else onPlate.add(id);
+    paintTicks();
+    const row = actions.querySelector("[data-slice-row]");
+    if (row) row.innerHTML = sliceRowHtml(current);
+  }
   async function show(f) {
     const loading = document.getElementById("viewer-loading");
     loading.style.display = "grid";
     loading.textContent = `Loading ${f.name} (${fmtSize(f.size)})...`;
-    const sliceHtml = links[f.id]?.projects?.length
-      ? ""
-      : sliceButtons(f).replaceAll('class="small"', 'class="small ghost"');
+    // Parts that slice together with this one: its Customize partners (a
+    // sign's letters + backplate) start ticked; more can be ticked on the tiles.
+    onPlate = new Set([f.id, ...customizePartners(f, stls).map((x) => x.id)]);
+    const sliceHtml = `<span class="slice-row" data-slice-row>${sliceRowHtml(f)}</span>`;
     // Made from a parametric source: changing text / sizes is the first thing you want.
+    paintTicks();
     actions.innerHTML = `
       <div class="stl-actions-head">
         <div class="stl-selected">
@@ -1075,6 +1108,10 @@ async function modelPage(id) {
     const fileById = new Map(stls.map((f) => [f.id, f]));
     partsEl.addEventListener("click", (e) => {
       const partBtn = e.target.closest("[data-part]");
+      if (partBtn && (e.target.closest("[data-tick]") || e.ctrlKey || e.metaKey || e.shiftKey)) {
+        toggleOnPlate(partBtn.dataset.part);
+        return;
+      }
       if (partBtn) {
         partsEl.querySelectorAll("[data-part]").forEach((x) => x.setAttribute("aria-pressed", String(x === partBtn)));
         const next = fileById.get(partBtn.dataset.part);
