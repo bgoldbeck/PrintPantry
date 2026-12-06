@@ -940,7 +940,7 @@ async function modelPage(id) {
   }
 
   holder.innerHTML = `<div class="loading" id="viewer-loading">Loading 3D view...</div>
-    <div class="overlay"><span class="dims" id="dims"></span>
+    <div class="overlay"><span class="dims" id="dims"></span><span class="parts-legend" id="parts-legend" hidden></span>
       <span class="tools"><button class="small ghost" id="spin" title="Start or stop spinning">${icon("rotate-3d")}Spin</button>
       <button class="small ghost" id="reset" title="Reset the camera">Reset</button></span></div>
     <div class="orient-bar" id="orient-bar"></div>`;
@@ -1032,18 +1032,34 @@ async function modelPage(id) {
       ${unlinked.length ? `<h3 class="sub-head">Other project files in this model</h3>${filePicker(`src:${m.id}:other`, unlinked, projectFileHtml)}` : ""}`;
     hydrateToolpathThumbs(sources);
   }
+  // Ticked parts slice together (and show together in the preview, a colour
+  // each). The highlighted tile is the one the buttons below act on.
   let onPlate = new Set();
   const partName = (x) => stlStem(x.name).split(" - ").pop();
+  const PRINTER_KEY = "pp.model.printer";
+  const pickedPrinter = () => {
+    const list = slicerPrinters();
+    let id = "";
+    try { id = localStorage.getItem(PRINTER_KEY) || ""; } catch { /* private mode */ }
+    return (list.find((p) => p.id === id) || list[0])?.id || "";
+  };
+  // The ticked parts, the highlighted one first.
+  const ticked = () => (current && onPlate.has(current.id) ? [current] : []).concat(stls.filter((x) => onPlate.has(x.id) && x.id !== current?.id));
   function sliceRowHtml(f) {
-    const others = stls.filter((x) => x.id !== f.id && onPlate.has(x.id));
-    if (!others.length) {
-      return links[f.id]?.projects?.length ? "" : sliceButtons(f).replaceAll('class="small"', 'class="small ghost"');
-    }
-    const names = [f, ...others].map(partName).join(" + ");
-    return slicerPrinters().map((p, i) =>
-      `<button class="small${i ? " ghost" : ""}" data-slice="${f.id}" data-with="${others.map((x) => x.id).join(",")}" data-printer="${p.id}"
-        title="Put ${esc(names)} on the plate together, in place, and pick a colour for each">Slice ${esc(names)} together · ${esc(p.name)}</button>`).join("")
-      + slicerPrinters().map((p) => `<button class="small ghost" data-slice="${f.id}" data-alone="1" data-printer="${p.id}" title="Slice only ${esc(f.name)}">Only ${esc(partName(f))} · ${esc(p.name)}</button>`).join("");
+    const printers = slicerPrinters();
+    if (!printers.length) return "";
+    const sel = ticked();
+    const main = sel[0] || f;
+    const others = sel.slice(1);
+    if (!others.length && links[main.id]?.projects?.length) return "";
+    const label = others.length ? `Slice ${sel.length} parts together` : `Slice ${partName(main)}`;
+    const tip = others.length ? `Put ${sel.map(partName).join(" + ")} on the plate together, in place, and pick a colour for each` : `Slice ${main.name}`;
+    const pid = pickedPrinter();
+    return `<span class="slice-group">
+        <button class="small" data-slice="${main.id}" data-with="${others.map((x) => x.id).join(",")}" data-alone="${others.length ? "" : "1"}" data-printer="${pid}" title="${esc(tip)}">${esc(label)}</button>
+        ${printers.length > 1 ? `<select class="slice-printer" data-slice-printer aria-label="Printer to slice for">${printers.map((p) =>
+          `<option value="${esc(p.id)}"${p.id === pid ? " selected" : ""}>for ${esc(p.name)}</option>`).join("")}</select>` : `<span class="muted">for ${esc(printers[0].name)}</span>`}
+      </span>${others.length && onPlate.has(f.id) ? `<button class="small ghost" data-slice="${f.id}" data-alone="1" data-printer="${pid}" title="Slice only ${esc(f.name)}">Only ${esc(partName(f))}</button>` : ""}`;
   }
   function paintTicks() {
     partsEl?.querySelectorAll("[data-part]").forEach((btn) => {
@@ -1052,20 +1068,61 @@ async function modelPage(id) {
       btn.querySelector("[data-tick]")?.setAttribute("aria-checked", String(on));
     });
   }
-  function toggleOnPlate(id) {
-    if (!current || id === current.id) return;
-    if (onPlate.has(id)) onPlate.delete(id); else onPlate.add(id);
-    paintTicks();
+  function paintSliceRow() {
     const row = actions.querySelector("[data-slice-row]");
-    if (row) row.innerHTML = sliceRowHtml(current);
+    if (row && current) row.innerHTML = sliceRowHtml(current);
   }
-  async function show(f) {
+  actions.addEventListener("change", (e) => {
+    const sel = e.target.closest("[data-slice-printer]");
+    if (!sel) return;
+    try { localStorage.setItem(PRINTER_KEY, sel.value); } catch { /* private mode */ }
+    actions.querySelectorAll("[data-slice]").forEach((b) => (b.dataset.printer = sel.value));
+  });
+  // The preview: every ticked part in place, or the highlighted one alone.
+  let previewKey = "";
+  async function preview() {
+    const sel = ticked().length ? ticked() : [current];
+    const key = sel.map((x) => x.id).join(",");
+    if (key === previewKey) return;
+    previewKey = key;
     const loading = document.getElementById("viewer-loading");
     loading.style.display = "grid";
-    loading.textContent = `Loading ${f.name} (${fmtSize(f.size)})...`;
-    // Parts that slice together with this one: its Customize partners (a
-    // sign's letters + backplate) start ticked; more can be ticked on the tiles.
-    onPlate = new Set([f.id, ...customizePartners(f, stls).map((x) => x.id)]);
+    loading.textContent = sel.length > 1 ? `Loading ${sel.length} parts...` : `Loading ${sel[0].name} (${fmtSize(sel[0].size)})...`;
+    try {
+      await viewer.load(viewUrl(sel[0]), orients[sel[0].id] || null, sel.slice(1).map(viewUrl));
+      if (previewKey === key) loading.style.display = "none";
+    } catch (e) {
+      loading.textContent = `Couldn't open ${sel[0].name}: ${e.message || e}`;
+    }
+    paintLegend(sel);
+  }
+  function paintLegend(sel) {
+    const el = document.getElementById("parts-legend");
+    if (!el) return;
+    const colours = viewer.extraColours();
+    el.hidden = sel.length < 2;
+    el.innerHTML = sel.length < 2 ? "" : sel.map((x, i) => `<span class="legend-item"><i style="background:${esc(i ? colours[i - 1] : cat?.color || "#e9a23b")}"></i>${esc(partName(x))}</span>`).join("");
+  }
+  function toggleOnPlate(id) {
+    if (onPlate.has(id)) onPlate.delete(id); else onPlate.add(id);
+    paintTicks();
+    // Unticking the highlighted part moves the highlight to a part still ticked.
+    if (current && id === current.id && !onPlate.has(id)) {
+      const next = stls.find((x) => onPlate.has(x.id));
+      if (next) {
+        partsEl?.querySelectorAll("[data-part]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.part === next.id)));
+        show(next, true);
+        return;
+      }
+    }
+    paintSliceRow();
+    preview();
+  }
+  async function show(f, keepTicks = false) {
+    // A part already ticked keeps the ticks; another starts with its
+    // Customize partners (a sign's letters + backplate) ticked with it.
+    current = f;
+    if (!keepTicks && !onPlate.has(f.id)) onPlate = new Set([f.id, ...customizePartners(f, stls).map((x) => x.id)]);
     const sliceHtml = `<span class="slice-row" data-slice-row>${sliceRowHtml(f)}</span>`;
     // Made from a parametric source: changing text / sizes is the first thing you want.
     paintTicks();
@@ -1097,12 +1154,8 @@ async function modelPage(id) {
     laying = false;
     viewer.setPicking(false);
     renderOrientBar();
-    try {
-      await viewer.load(viewUrl(f), orients[f.id] || null);
-      loading.style.display = "none";
-    } catch (e) {
-      loading.textContent = `Couldn't open ${f.name}: ${e.message || e}`;
-    }
+    previewKey = "";
+    await preview();
   }
   if (partsEl) {
     const fileById = new Map(stls.map((f) => [f.id, f]));

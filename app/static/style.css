@@ -1522,3 +1522,13 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .part-btn[aria-pressed="true"] .part-tick { cursor: default; }
 .part-btn .part-name { flex: 1; }
 .slice-row { display: contents; }
+.viewer .parts-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; background: var(--surface); padding: 4px 10px; border-radius: 10px;
+  font-size: .82rem; color: var(--ink-2); border: 1px solid var(--line); margin-left: 6px; }
+.viewer .parts-legend[hidden] { display: none; }
+.parts-legend .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.parts-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.slice-group { display: inline-flex; align-items: stretch; gap: 0; }
+.slice-group > button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.slice-group > .slice-printer { border-top-left-radius: 0; border-bottom-left-radius: 0; border: 1px solid var(--line); border-left: 0;
+  background: var(--surface); color: var(--ink); font: inherit; font-size: .85rem; padding: 0 8px; }
+.slice-group > .muted { align-self: center; margin-left: 8px; font-size: .85rem; }
