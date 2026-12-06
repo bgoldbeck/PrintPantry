@@ -134,30 +134,66 @@ export function createViewer(container, { color = "#e9a23b", onInfo, onFace } = 
   }
   tick();
 
-  function clear() {
+  // Other parts shown with the main STL (ticked on the model page), each in
+  // its own colour, placed as in their files.
+  let extras = [];      // meshes
+  let extraBases = [];  // geometries as loaded
+  const EXTRA_COLOURS = ["#4f9ee8", "#f2f2f2", "#58c27d", "#e85d5d", "#a77be0", "#f2c94c", "#3cc7c0"];
+  function clearMeshes() {
     if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); mesh = null; }
+    for (const m of extras) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    extras = [];
     if (grid) { scene.remove(grid); grid.geometry.dispose(); grid = null; }
   }
+  function clear() { clearMeshes(); }
 
   let lastSize = null;
   let base = null; // the STL as loaded (its own coordinates), to turn for printing
-  async function load(url, orientation = null) {
+  async function load(url, orientation = null, extraUrls = []) {
     clear();
-    const geometry = await loader.loadAsync(url);
-    if (disposed) { geometry.dispose(); return; }
+    const [geometry, ...more] = await Promise.all([url, ...extraUrls].map((u) => loader.loadAsync(u)));
+    if (disposed) { geometry.dispose(); more.forEach((g) => g.dispose()); return; }
     base?.dispose();
+    extraBases.forEach((g) => g.dispose());
     base = geometry.clone();
+    extraBases = more;
     return show(geometry, orientation, true);
   }
 
   function show(geometry, orientation, reframe) {
-    if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); mesh = null; }
-    if (grid) { scene.remove(grid); grid.geometry.dispose(); grid = null; }
-    orientGeometry(geometry, orientation);
-    const size = prepareGeometry(geometry);
+    clearMeshes();
+    const geos = [geometry, ...extraBases.map((g) => g.clone())];
+    let size;
+    if (geos.length === 1) {
+      orientGeometry(geometry, orientation);
+      size = prepareGeometry(geometry);
+    } else {
+      // One shared shift for every part, so they keep their places.
+      const box = new THREE.Box3();
+      for (const g of geos) {
+        orientGeometry(g, orientation);
+        g.rotateX(-Math.PI / 2);
+        g.computeBoundingBox();
+        box.union(g.boundingBox);
+      }
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      for (const g of geos) {
+        g.translate(-center.x, -box.min.y, -center.z);
+        g.computeBoundingBox();
+        g.computeVertexNormals();
+      }
+      size = new THREE.Vector3();
+      box.getSize(size);
+    }
     lastSize = size;
-    mesh = new THREE.Mesh(geometry, material);
+    mesh = new THREE.Mesh(geos[0], material);
     scene.add(mesh);
+    geos.slice(1).forEach((g, i) => {
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: EXTRA_COLOURS[i % EXTRA_COLOURS.length], roughness: 0.55, metalness: 0.05 }));
+      scene.add(m);
+      extras.push(m);
+    });
     const span = Math.max(size.x, size.z, 40) * 1.6;
     const step = span > 300 ? 50 : 10;
     const cells = Math.ceil(span / step);
@@ -173,8 +209,9 @@ export function createViewer(container, { color = "#e9a23b", onInfo, onFace } = 
       controls.target.set(0, size.y / 2, 0);
       controls.update();
     }
-    const tris = geometry.index ? geometry.index.count / 3 : geometry.attributes.position.count / 3;
-    onInfo?.({ x: size.x, y: size.z, z: size.y, triangles: tris });
+    const count = (g) => (g.index ? g.index.count / 3 : g.attributes.position.count / 3);
+    const tris = geos.reduce((n, g) => n + count(g), 0);
+    onInfo?.({ x: size.x, y: size.z, z: size.y, triangles: tris, parts: geos.length });
     return size;
   }
 
@@ -206,12 +243,15 @@ export function createViewer(container, { color = "#e9a23b", onInfo, onFace } = 
     resetView() { if (lastSize) frameCamera(camera, lastSize, controls); },
     toggleSpin() { controls.autoRotate = !controls.autoRotate; return controls.autoRotate; },
     setColor(c) { material.color.set(c); },
+    /** Colours of the extra parts, in the order load() got them. */
+    extraColours: () => extras.map((m) => "#" + m.material.color.getHexString()),
     dispose() {
       disposed = true;
       cancelAnimationFrame(frame);
       ro.disconnect();
       clear();
       base?.dispose();
+      extraBases.forEach((g) => g.dispose());
       controls.dispose();
       material.dispose();
       renderer.dispose();
