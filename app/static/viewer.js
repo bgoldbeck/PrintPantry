@@ -160,6 +160,30 @@ export function createViewer(container, { color = "#e9a23b", onInfo, onFace } = 
     return show(geometry, orientation, true);
   }
 
+  /** Show the pieces of a mesh blob (see slicer objects.mesh_blob), each in its own colour. */
+  function loadBlob(buffer, orientation = null) {
+    clear();
+    const dv = new DataView(buffer);
+    const n = dv.getUint32(0, true);
+    let off = 4;
+    const geos = [];
+    for (let i = 0; i < n; i++) {
+      const t = dv.getUint32(off, true);
+      off += 4;
+      const pos = new Float32Array(buffer.slice(off, off + t * 36));
+      off += t * 36;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geos.push(g);
+    }
+    if (!geos.length) return null;
+    base?.dispose();
+    extraBases.forEach((g) => g.dispose());
+    base = geos[0].clone();
+    extraBases = geos.slice(1);
+    return show(geos[0], orientation, true);
+  }
+
   function show(geometry, orientation, reframe) {
     clearMeshes();
     const geos = [geometry, ...extraBases.map((g) => g.clone())];
@@ -233,6 +257,7 @@ export function createViewer(container, { color = "#e9a23b", onInfo, onFace } = 
 
   return {
     load,
+    loadBlob,
     /** Show the STL turned by a rotation (9 numbers) or as the file is (null). */
     setOrientation(m) { if (base) show(base.clone(), m, false); },
     setPicking(on) {
