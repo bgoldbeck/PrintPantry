@@ -1105,7 +1105,7 @@ async function modelPage(id) {
             viewer.loadBlob(buf, orients[sel[0].id] || null);
             loading.style.display = "none";
             let names = [];
-            try { names = (await api(`/api/slicer/objects?file_id=${encodeURIComponent(twin.id)}`)).items.map((it) => it.name); } catch { /* colours only */ }
+            try { names = (await api(`/api/slicer/objects?file_id=${encodeURIComponent(twin.id)}`)).items.map((it) => it.name.split(" · ").pop()); } catch { /* colours only */ }
             if (previewKey === key) paintLegend(names.length === pieces ? names : Array.from({ length: pieces }, (_, i) => `Part ${i + 1}`));
             return;
           }
