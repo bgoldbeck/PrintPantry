@@ -1088,20 +1088,44 @@ async function modelPage(id) {
     const loading = document.getElementById("viewer-loading");
     loading.style.display = "grid";
     loading.textContent = sel.length > 1 ? `Loading ${sel.length} parts...` : `Loading ${sel[0].name} (${fmtSize(sel[0].size)})...`;
+    // One STL with a same-named project 3MF (Customize's "Together as one
+    // object": sign letters + backplate): show the 3MF's parts, a colour each.
+    if (sel.length === 1 && slicerPrinters().length) {
+      const stem = sel[0].name.replace(/\.stl$/i, "").toLowerCase();
+      const twin = (links[sel[0].id]?.projects || []).map((pid) => projects.find((p) => p.id === pid))
+        .find((p) => p && p.name.replace(/\.3mf$/i, "").toLowerCase() === stem);
+      if (twin) {
+        try {
+          const res = await fetch(`/api/slicer/objects/mesh?file_id=${encodeURIComponent(twin.id)}`);
+          if (!res.ok) throw new Error(res.statusText);
+          const buf = await res.arrayBuffer();
+          if (previewKey !== key) return;
+          const pieces = new DataView(buf).getUint32(0, true);
+          if (pieces > 1) {
+            viewer.loadBlob(buf, orients[sel[0].id] || null);
+            loading.style.display = "none";
+            let names = [];
+            try { names = (await api(`/api/slicer/objects?file_id=${encodeURIComponent(twin.id)}`)).items.map((it) => it.name); } catch { /* colours only */ }
+            if (previewKey === key) paintLegend(names.length === pieces ? names : Array.from({ length: pieces }, (_, i) => `Part ${i + 1}`));
+            return;
+          }
+        } catch { /* fall back to the STL */ }
+      }
+    }
     try {
       await viewer.load(viewUrl(sel[0]), orients[sel[0].id] || null, sel.slice(1).map(viewUrl));
       if (previewKey === key) loading.style.display = "none";
     } catch (e) {
       loading.textContent = `Couldn't open ${sel[0].name}: ${e.message || e}`;
     }
-    paintLegend(sel);
+    paintLegend(sel.map(partName));
   }
-  function paintLegend(sel) {
+  function paintLegend(names) {
     const el = document.getElementById("parts-legend");
     if (!el) return;
     const colours = viewer.extraColours();
-    el.hidden = sel.length < 2;
-    el.innerHTML = sel.length < 2 ? "" : sel.map((x, i) => `<span class="legend-item"><i style="background:${esc(i ? colours[i - 1] : cat?.color || "#e9a23b")}"></i>${esc(partName(x))}</span>`).join("");
+    el.hidden = names.length < 2;
+    el.innerHTML = names.length < 2 ? "" : names.map((x, i) => `<span class="legend-item"><i style="background:${esc(i ? colours[i - 1] : cat?.color || "#e9a23b")}"></i>${esc(x)}</span>`).join("");
   }
   function toggleOnPlate(id) {
     if (onPlate.has(id)) onPlate.delete(id); else onPlate.add(id);
