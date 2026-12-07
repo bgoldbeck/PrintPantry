@@ -438,9 +438,10 @@ def read_params(f, path: Path) -> dict:
         raise HTTPException(400, f"Can't read {f.name}: {exc}") from exc
 
 
-def make_router(client, resolve, rescan, make_id) -> APIRouter:
+def make_router(client, resolve, rescan, make_id, orientations=None) -> APIRouter:
     """``client``: SlicerClient for the slicer container (it also renders).
-    ``resolve(file_id)`` -> (LibFile, Path) or 404; ``rescan()`` blocks."""
+    ``resolve(file_id)`` -> (LibFile, Path) or 404; ``rescan()`` blocks.
+    ``orientations``: the saved print rotations; new STLs get auto-orient's."""
     router = APIRouter(prefix="/api/parametric")
     rescanned: set[str] = set()
     lock = threading.Lock()
@@ -502,6 +503,21 @@ def make_router(client, resolve, rescan, make_id) -> APIRouter:
         log.info("render job %s: %s (%s)", job.get("id"), f.relpath, body["variant"])
         return job
 
+    def lay_flat(outputs: list[str], ids: list[str]) -> None:
+        """New STLs start in their print position (auto-orient: least overhang,
+        e.g. the shelf sign's clamp on its side), so the preview and the Slice
+        dialog start right. A rotation someone already saved stays."""
+        if orientations is None:
+            return
+        for rel, fid in zip(outputs, ids):
+            if not rel.lower().endswith(".stl") or orientations.get(fid):
+                continue
+            try:
+                m = client.call("POST", "/orient", timeout=120, json={"path": rel}).get("matrix")
+                orientations.set(fid, m)
+            except Exception as exc:  # noqa: BLE001 - the parts are made; they just lie as exported
+                log.warning("auto-orient %s: %s", rel, exc)
+
     @router.get("/jobs/{job_id}")
     def job(job_id: str):
         if not job_id.isalnum():
@@ -514,6 +530,8 @@ def make_router(client, resolve, rescan, make_id) -> APIRouter:
             if first:
                 rescan()
             data["output_ids"] = [make_id(o) for o in data.get("outputs", [])]
+            if first:
+                lay_flat(data.get("outputs", []), data["output_ids"])
         return data
 
     return router

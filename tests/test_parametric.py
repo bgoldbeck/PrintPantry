@@ -269,6 +269,8 @@ class FakeRenderer(SlicerClient):
             return {"id": "r1", "state": "queued"}
         if path.startswith("/jobs/"):
             return {"id": "r1", "state": "done", "outputs": ["Tools/Box/generated/box - Wide.stl"]}
+        if path == "/orient":
+            return {"matrix": [1, 0, 0, 0, 0, -1, 0, 1, 0]}
         return {}
 
 
@@ -315,6 +317,19 @@ def test_app_describes_and_renders_scad(app_client):
     assert path == "/render" and kw["json"]["values"] == {"width": 150} and kw["json"]["kind"] == "scad"
     done = c.get("/api/parametric/jobs/r1").json()
     assert done["output_ids"] == [make_id("Tools/Box/generated/box - Wide.stl")]
+
+
+def test_new_parts_start_in_their_print_position(app_client):
+    c, fake, lib = app_client
+    (lib / "Tools/Box/generated").mkdir()
+    (lib / "Tools/Box/generated/box - Wide.stl").write_bytes(b"solid x")
+    fid = make_id("Tools/Box/generated/box - Wide.stl")
+    c.get("/api/parametric/jobs/r1")
+    assert c.get(f"/api/files/{fid}/orientation").json()["matrix"] == [1, 0, 0, 0, 0, -1, 0, 1, 0]
+    assert sum(1 for call in fake.calls if call[1] == "/orient") == 1
+    c.put(f"/api/files/{fid}/orientation", json={"matrix": None})
+    c.get("/api/parametric/jobs/r1")  # the same job again: no second turn
+    assert c.get(f"/api/files/{fid}/orientation").json()["matrix"] is None
 
 
 def test_app_renders_freecad_parts(app_client):
