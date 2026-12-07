@@ -154,6 +154,9 @@ export function customizePartners(file, siblings) {
     const x = CUSTOM_PART.exec(s.name || "");
     if (s.id === file.id || !x || x[1] !== stem) return false;
     const q = x[2].trim().toLowerCase();
+    // One-word colour parts of one design (SignWhite + SignBase), not
+    // separate pieces that happen to share a word (Clamp body, Clamp screw).
+    if (/\s/.test(p) || /\s/.test(q)) return false;
     return p.length >= 3 && q.length >= 3 && p.slice(0, 3) === q.slice(0, 3);
   });
 }
