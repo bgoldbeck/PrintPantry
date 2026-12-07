@@ -9,7 +9,7 @@
 //   #/settings         remembered temperatures per filament and plate
 import { createViewer, renderThumbnail, renderMeshThumbnail, renderToolpathThumbnail, mulM, turnM, downM, isIdentity, IDENTITY3 } from "./viewer.js";
 import { canPrintOn, loadPrinters, openPrintDialog, printerById, printersPage, startPrinterDock, startPrinterStrip, stateBadge } from "./printers.js";
-import { customizePartners, loadSlicer, openSliceDialog, slicerPrinters } from "./slicing.js";
+import { loadSlicer, openSliceDialog, slicerPrinters } from "./slicing.js";
 import { openCustomizeDialog } from "./parametric.js";
 import { swatchHtml } from "./filament.js";
 import { historyPage, historyPanel } from "./history.js";
@@ -1128,7 +1128,14 @@ async function modelPage(id) {
     el.innerHTML = names.length < 2 ? "" : names.map((x, i) => `<span class="legend-item"><i style="background:${esc(i ? colours[i - 1] : cat?.color || "#e9a23b")}"></i>${esc(x)}</span>`).join("");
   }
   function toggleOnPlate(id) {
-    if (onPlate.has(id)) onPlate.delete(id); else onPlate.add(id);
+    if (onPlate.has(id)) onPlate.delete(id);
+    else {
+      // The first tick slices this part together with the highlighted one.
+      if (!onPlate.size && current && current.id !== id) onPlate.add(current.id);
+      onPlate.add(id);
+    }
+    // One part alone isn't "together" with anything: no ticks.
+    if (onPlate.size === 1) onPlate.clear();
     paintTicks();
     // Unticking the highlighted part moves the highlight to a part still ticked.
     if (current && id === current.id && !onPlate.has(id)) {
@@ -1143,10 +1150,10 @@ async function modelPage(id) {
     preview();
   }
   async function show(f, keepTicks = false) {
-    // A part already ticked keeps the ticks; another starts with its
-    // Customize partners (a sign's letters + backplate) ticked with it.
+    // Clicking a tile only highlights it: a part already ticked keeps the
+    // ticks; another clears them. Only the tick box (or Ctrl+click) ticks.
     current = f;
-    if (!keepTicks && !onPlate.has(f.id)) onPlate = new Set([f.id, ...customizePartners(f, stls).map((x) => x.id)]);
+    if (!keepTicks && !onPlate.has(f.id)) onPlate = new Set();
     const sliceHtml = `<span class="slice-row" data-slice-row>${sliceRowHtml(f)}</span>`;
     // Made from a parametric source: changing text / sizes is the first thing you want.
     paintTicks();
