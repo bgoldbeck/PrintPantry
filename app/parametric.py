@@ -10,6 +10,9 @@ The app reads the parameters itself (no OpenSCAD or FreeCAD needed for that):
       size = 2; // [1:Small, 2:Medium, 3:Large]  drop-down with labels
       hollow = true;               check box
       /* [Hidden] */               nothing after this is shown
+      // PrintPantry parts: Plate, Letters   parts, like a FreeCAD file's: each
+                                   is rendered with part="<name>" set
+
   Only plain values (numbers, strings, true/false, number lists) before the
   first module or function count, as in OpenSCAD's own Customizer.
 
@@ -51,6 +54,7 @@ _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _ASSIGN = re.compile(r"^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(.+?)\s*;\s*(?://\s*(.*))?$")
 _GROUP = re.compile(r"^\s*/\*\s*\[\s*(.+?)\s*\]\s*\*/\s*$")
 _DEF = re.compile(r"^\s*(module|function)\b")
+_PARTS = re.compile(r"^\s*//\s*PrintPantry parts\s*:\s*(.+?)\s*$", re.IGNORECASE)
 
 
 def _strip_code(line: str, in_block: bool) -> tuple[str, bool, int]:
@@ -192,7 +196,18 @@ def parse_scad(text: str) -> dict:
                 comment = ""
         _, in_block, d = _strip_code(line, in_block)
         depth = max(0, depth + d)
-    return {"params": params, "parts": []}
+    return {"params": params, "parts": scad_parts(text)}
+
+
+def scad_parts(text: str) -> list[dict]:
+    """Parts named in a "// PrintPantry parts: A, B" comment; the file draws
+    the one named in its `part` variable."""
+    for line in text.splitlines():
+        m = _PARTS.match(line)
+        if m:
+            names = [n.strip() for n in m.group(1).split(",")]
+            return [{"name": n, "label": n} for n in dict.fromkeys(n for n in names if n)]
+    return []
 
 
 # ---------------------------------------------------------------- FreeCAD
@@ -417,8 +432,8 @@ class RenderRequest(BaseModel):
     file_id: str
     values: dict = {}
     variant: str = ""
-    parts: list[str] = []  # FreeCAD: parts saved as STLs
-    combine: list[str] = []  # FreeCAD: parts put together in one multi-colour 3MF
+    parts: list[str] = []  # parts saved as STLs (FreeCAD, or OpenSCAD with listed parts)
+    combine: list[str] = []  # parts put together in one multi-colour 3MF
     replace: bool = True  # remove what earlier renders of this file made
 
 
@@ -486,7 +501,7 @@ def make_router(client, resolve, rescan, make_id, orientations=None) -> APIRoute
         values = coerce(info["params"], req.values)
         body = {"path": f.relpath, "kind": f.kind, "variant": safe_variant(req.variant), "values": values,
                 "replace": req.replace}
-        if f.kind == "fcstd":
+        if f.kind == "fcstd" or info["parts"]:
             order = [p["name"] for p in info["parts"]]
             parts = [p for p in order if p in req.parts]
             combine = [p for p in order if p in req.combine]
@@ -498,6 +513,7 @@ def make_router(client, resolve, rescan, make_id, orientations=None) -> APIRoute
             body["parts"] = parts
             body["combine"] = combine
             body["labels"] = {p["name"]: p["label"] for p in info["parts"]}
+        if f.kind == "fcstd":
             body["cells"] = {p["name"]: [p["sheet"], p["cell"]] for p in info["params"] if p["name"] in values}
         job = client.call("POST", "/render", json=body)
         log.info("render job %s: %s (%s)", job.get("id"), f.relpath, body["variant"])

@@ -404,3 +404,48 @@ def test_freecad_combined_parts_come_out_as_one_object(monkeypatch, tmp_path):
     job.render = {"parts": ["Clip"], "combine": [], "labels": {}}
     render._run_freecad(job, src, work, tmp_path, "ShelfSign", "custom")
     assert specs[-1]["names"] == {"Clip": "ShelfSign - custom.stl"} and not specs[-1]["combine_stl"]
+
+
+SCAD_PARTS = """// PrintPantry parts: Sign plate, Sign raised, Stand
+/* [Text] */
+line1 = "Honey";
+/* [Hidden] */
+part = "all";
+"""
+
+
+def test_scad_parts_comment():
+    info = PM.parse_scad(SCAD_PARTS)
+    assert [p["name"] for p in info["parts"]] == ["Sign plate", "Sign raised", "Stand"]
+    assert [p["name"] for p in info["params"]] == ["line1"]  # part is hidden
+    assert PM.parse_scad(SCAD)["parts"] == []
+
+
+def test_scad_parts_render_one_run_per_part(tmp_path, monkeypatch):
+    lib = tmp_path / "library"
+    (lib / "Signs/Table").mkdir(parents=True)
+    (lib / "Signs/Table/Table Sign.scad").write_text(SCAD_PARTS)
+    monkeypatch.setattr(render, "_versions", {"openscad": "2026.11"})
+    seen = []
+
+    def fake_run(job, src, out, name, part=None):
+        seen.append(part)
+        z = len(seen)
+        dst = out / name
+        render.write_stl(dst, [[(0, 0, z, 10, 0, z, 0, 10, z), (10, 0, z, 10, 10, z, 0, 10, z)]])
+        return [dst]
+
+    monkeypatch.setattr(render, "_run_scad", fake_run)
+    job = _job("Signs/Table/Table Sign.scad", kind="scad", variant="Honey", values={"line1": "Honey"},
+               parts=["Stand"], combine=["Sign plate", "Sign raised"],
+               labels={"Sign plate": "Sign plate", "Sign raised": "Sign raised", "Stand": "Stand"})
+    render.run(job, lib, tmp_path / "work")
+    assert seen == ["Stand", "Sign plate", "Sign raised"]
+    g = "Signs/Table/generated/Table Sign - Honey"
+    assert job.outputs == [f"{g}.stl", f"{g}.3mf", f"{g} - Stand.stl"]
+    assert len(render.read_stl_tris(lib / f"{g}.stl")) == 4  # both combined parts
+    with zipfile.ZipFile(lib / f"{g}.3mf") as z:
+        cfg = z.read("Metadata/model_settings.config").decode()
+        model = z.read("3D/3dmodel.model").decode()
+    assert 'value="Sign raised"' in cfg and '<metadata key="extruder" value="2"/>' in cfg
+    assert model.count("<triangle ") == 4 and 'z="0.0000"' in model  # dropped onto the plate
