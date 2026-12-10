@@ -449,3 +449,46 @@ def test_scad_parts_render_one_run_per_part(tmp_path, monkeypatch):
         model = z.read("3D/3dmodel.model").decode()
     assert 'value="Sign raised"' in cfg and '<metadata key="extruder" value="2"/>' in cfg
     assert model.count("<triangle ") == 4 and 'z="0.0000"' in model  # dropped onto the plate
+
+
+def _groups(*names):
+    return [{"name": n.lower().replace(" ", "_"), "group": n} for n in names]
+
+
+def test_part_groups_by_tab_names():
+    parts = [{"name": n, "label": n} for n in ("Sign plate", "Sign raised", "Stand", "Price tag", "Price text")]
+    got = PM.part_groups(_groups("Text", "Picture", "Shape", "Stand", "Price tags"), parts)
+    assert got["Stand"] == ["Stand"]
+    assert got["Price tag"] == got["Price text"] == ["Price tags"]
+    assert got["Sign plate"] == ["Text", "Picture", "Shape"]
+    # Nothing named after a part: every part shows everything.
+    assert PM.part_groups(_groups("Size", "Look"), parts[:2])["Sign plate"] == ["Size", "Look"]
+
+
+def test_part_settings_comment_wins():
+    text = ("// PrintPantry parts: Sign, Tag\n"
+            "// PrintPantry part settings: Sign = Text, Fit; Tag = Tags, Fit, Nope\n"
+            "/* [Text] */\na = 1;\n/* [Tags] */\nb = 2;\n/* [Fit] */\nc = 3;\n")
+    info = PM.parse_scad(text)
+    got = PM.part_groups(info["params"], info["parts"], info["part_settings"])
+    assert got == {"Sign": ["Text", "Fit"], "Tag": ["Tags", "Fit"]}
+
+
+def test_renders_remember_values_per_part(app_client):
+    c, _, lib = app_client
+    (lib / "Signs/Table").mkdir(parents=True)
+    (lib / "Signs/Table/Table.scad").write_text("// PrintPantry parts: Sign plate, Stand\n/* [Text] */\nline1 = \"Hi\";\n"
+                                                "/* [Stand] */\nlean = 10;\n/* [Hidden] */\npart = \"all\";\n")
+    c.post("/api/rescan")
+    import time
+    for _ in range(50):
+        try:
+            _, f = _find(c, "Table.scad")
+            break
+        except AssertionError:
+            time.sleep(0.1)
+    c.post("/api/parametric/jobs", json={"file_id": f["id"], "values": {"line1": "Jam"}, "variant": "v",
+                                         "parts": ["Stand"], "combine": []})
+    d = c.get(f"/api/parametric/{f['id']}").json()
+    assert d["part_groups"] == {"Sign plate": ["Text"], "Stand": ["Stand"]}
+    assert d["renders"]["v"]["Stand"]["values"] == {"line1": "Jam"}

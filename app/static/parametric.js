@@ -110,7 +110,70 @@ function saveParts(fileId, choice) {
   } catch { /* private mode */ }
 }
 
-export async function openCustomizeDialog(file, onDone) {
+// ------------------------------------------------ one part's own Customize
+// The parameters of a parametric file, fetched once per page (the model page
+// asks for every highlighted part).
+const INFO = new Map();
+export function parametricInfo(fileId, fresh = false) {
+  if (fresh || !INFO.has(fileId)) INFO.set(fileId, api(`/api/parametric/${encodeURIComponent(fileId)}`).catch((e) => { INFO.delete(fileId); throw e; }));
+  return INFO.get(fileId);
+}
+const cleanName = (n) => String(n ?? "").replace(/[<>:"/\\|?*\x00-\x1f]/g, "").trim();
+
+// Which part(s) of `source` an STL made by Customize is, from its name:
+// "<source> - <variant> - <part>.stl" is that part; "<source> - <variant>.stl"
+// is the parts put together as one object (or the only part asked for).
+// Returns { variant, parts, combined, label } or null when it isn't one.
+export function customizeScope(source, info, stlName) {
+  const stem = source.name.replace(/\.[^.]+$/, "");
+  const name = String(stlName).replace(/\.stl$/i, "");
+  if (!name.toLowerCase().startsWith(`${stem} - `.toLowerCase())) return null;
+  const rest = name.slice(stem.length + 3);
+  const parts = info.parts || [];
+  for (const p of parts) {
+    const tail = ` - ${cleanName(p.label)}`;
+    if (rest.toLowerCase().endsWith(tail.toLowerCase()) && rest.length > tail.length) {
+      return { variant: rest.slice(0, -tail.length), parts: [p.name], combined: false, label: p.label };
+    }
+  }
+  const variant = rest;
+  if (!parts.length) return { variant, parts: [], combined: false, label: "" };
+  const made = info.renders?.[variant] || {};
+  const labelOf = (n) => parts.find((p) => p.name === n)?.label || n;
+  const together = (made.combine?.parts || []).filter((n) => parts.some((p) => p.name === n));
+  if (together.length > 1) return { variant, parts: together, combined: true, label: together.map(labelOf).join(" + ") };
+  const single = Object.keys(made).find((k) => k && k !== "combine" && parts.some((p) => p.name === k));
+  if (single) return { variant, parts: [single], combined: false, label: labelOf(single) };
+  // Made before Print Pantry remembered: the parts usually put together.
+  const saved = (loadParts(source.id)?.combine || []).filter((n) => parts.some((p) => p.name === n));
+  const guess = saved.length > 1 ? saved : guessCombine(parts);
+  if (guess.length > 1) return { variant, parts: guess, combined: true, label: guess.map(labelOf).join(" + ") };
+  return null;
+}
+
+// The settings a Customize part was made with, for its own tabs: [{group,
+// label, value, changed}], or null when Print Pantry didn't record them.
+export function madeWithSettings(info, scope) {
+  if (!scope) return null;
+  const made = info.renders?.[scope.variant] || {};
+  const rec = scope.combined ? made.combine : made[scope.parts[0] ?? ""];
+  const presets = info.presets || {};
+  const preset = presets[scope.variant] || presets[scope.variant.replace(/\s+tags?$/i, "")];
+  if (!rec?.values && !preset) return null;
+  const allGroups = [...new Set(info.params.map((p) => p.group))];
+  const tabs = scope.parts.length ? new Set(scope.parts.flatMap((n) => info.part_groups?.[n] || allGroups)) : new Set(allGroups);
+  return info.params.filter((p) => tabs.has(p.group)).map((p) => {
+    const v = rec?.values ? (p.name in rec.values ? rec.values[p.name] : p.value) : fromSaved(p, preset[p.name]);
+    const opt = p.options?.find((o) => String(o.value) === String(v));
+    const shown = p.type === "bool" ? (v ? "Yes" : "No") : p.type === "font" ? fontName(v) : Array.isArray(v) ? v.join(", ") : opt ? opt.label : String(v);
+    return { group: p.group, label: p.label === p.name ? humanize(p.name) : p.label, value: shown === "" ? "(empty)" : shown,
+      changed: JSON.stringify(v) !== JSON.stringify(p.value), from: rec?.values ? "" : "preset" };
+  });
+}
+
+// scope (optional, from customizeScope): only that part's settings, its last
+// values, and only that part is made again; the other parts stay as they are.
+export async function openCustomizeDialog(file, onDone, scope = null) {
   const dlg = document.createElement("dialog");
   dlg.className = "slice-dialog param-dialog";
   dlg.innerHTML = `<h2>Reading ${esc(file.name)}...</h2>`;
@@ -122,7 +185,7 @@ export async function openCustomizeDialog(file, onDone) {
 
   let info;
   try {
-    info = await api(`/api/parametric/${encodeURIComponent(file.id)}`);
+    info = await parametricInfo(file.id, true);
   } catch (e) {
     dlg.innerHTML = `<h2>Can't customize this</h2><div class="notice error">${esc(e.message)}</div>
       <div class="dialog-actions"><button class="ghost" data-close>Close</button></div>`;
@@ -136,8 +199,22 @@ export async function openCustomizeDialog(file, onDone) {
   const params = info.params;
   let presets = info.presets || {};
   let values = Object.fromEntries(params.map((p) => [p.name, p.value]));
-  const groups = [...new Set(params.map((p) => p.group))];
+  const allGroups = [...new Set(params.map((p) => p.group))];
+  // A part's own Customize: its tabs only (the rest one click away), starting
+  // from the values it was last made with.
+  const partTabs = scope?.parts.length ? [...new Set(scope.parts.flatMap((n) => info.part_groups?.[n] || allGroups))] : allGroups;
+  let groups = allGroups.filter((g) => partTabs.includes(g));
+  if (!groups.length) groups = allGroups;
   let activeGroup = groups[0];
+  let madeValues = null;
+  if (scope) {
+    const made = info.renders?.[scope.variant] || {};
+    const rec = scope.combined ? made.combine : made[scope.parts[0] ?? ""];
+    const preset = presets[scope.variant] || presets[scope.variant.replace(/\s+tags?$/i, "")];
+    if (rec?.values) madeValues = Object.fromEntries(params.map((p) => [p.name, p.name in rec.values ? rec.values[p.name] : p.value]));
+    else if (preset) madeValues = Object.fromEntries(params.map((p) => [p.name, fromSaved(p, preset[p.name])]));
+    if (madeValues) values = { ...madeValues };
+  }
   const allParts = info.parts.map((p) => p.name);
   const savedParts = loadParts(file.id);
   const partChoice = {
@@ -163,35 +240,59 @@ export async function openCustomizeDialog(file, onDone) {
   }
 
   const presetNames = () => Object.keys(presets).sort((a, b) => a.localeCompare(b));
-  const presetOptions = (sel = "") => `<option value="">Defaults from the file</option>${presetNames().map((n) =>
+  const presetOptions = (sel = "") => `${madeValues ? `<option value="__made"${sel === "__made" ? " selected" : ""}>As ${esc(scope.label || "it")} was last made</option>` : ""}<option value="">Defaults from the file</option>${presetNames().map((n) =>
     `<option value="${esc(n)}"${n === sel ? " selected" : ""}>${esc(n)}</option>`).join("")}`;
 
+  // Full Customize: the settings split into a section per part (parts with
+  // the same tabs share one), above the tabs.
+  const sections = [];
+  if (!scope && info.parts.length > 1 && info.part_groups) {
+    for (const p of info.parts) {
+      const gs = allGroups.filter((g) => (info.part_groups[p.name] || allGroups).includes(g));
+      const key = gs.join("|");
+      const hit = sections.find((x) => x.key === key);
+      if (hit) hit.labels.push(p.label); else sections.push({ key, labels: [p.label], groups: gs });
+    }
+    if (sections.length < 2 || sections.every((x) => x.groups.length === allGroups.length)) sections.length = 0;
+  }
+  let section = sections.length ? 0 : -1;
+  if (section >= 0) { groups = sections[0].groups; activeGroup = groups[0]; }
+  const sectionsHtml = () => sections.length ? `<div class="param-sections" role="tablist" data-sections><span class="muted">Part</span>${sections.map((x, i) =>
+    `<button type="button" class="small${i === section ? "" : " ghost"}" data-section="${i}">${esc(x.labels.join(" + "))}</button>`).join("")}
+    <button type="button" class="small${section === -1 ? "" : " ghost"}" data-section="-1">All settings</button></div>` : "";
+  const tabsHtml = () => groups.length > 1 ? groups.map((g) =>
+    `<button type="button" class="small${g === activeGroup ? "" : " ghost"}" data-tab="${esc(g)}">${esc(g)}</button>`).join("") : "";
+  const scoped = !!scope?.parts.length;
+  const narrowed = scoped && groups.length < allGroups.length;
+  const goLabel = scoped ? `Make ${scope.label}` : "Make STL";
   dlg.innerHTML = `
-    <h2>Customize <span class="muted">${esc(file.name)}</span></h2>
+    <h2>Customize ${scoped ? `${esc(scope.label)} <span class="muted">${esc(scope.variant)} · ${esc(file.name)}</span>` : `<span class="muted">${esc(file.name)}</span>`}</h2>
+    ${scoped ? `<div class="notice param-scope">Only ${esc(scope.label)} is made again; the other parts stay as they are.
+      ${narrowed ? `Showing ${esc(scope.label)}'s settings. <button type="button" class="small ghost" data-all-tabs>Show all settings</button>` : ""}</div>` : ""}
     ${toolOk ? "" : `<div class="notice warn">${tool} isn't ready on the NAS${tools.error ? ` (${esc(tools.error)})` : ""}. You can still change and save values.</div>`}
     ${params.length ? "" : `<div class="notice warn">No parameters found. ${kind === "scad"
       ? "Plain values at the top of the file (before the first module) become parameters, e.g. <code>width = 40; // [10:200]</code>."
       : "Give spreadsheet cells an alias (right-click a cell, Properties, Alias) and they become parameters."}</div>`}
     <div class="param-presets">
-      <label class="field"><span>Parameter set</span><select data-preset>${presetOptions()}</select></label>
+      <label class="field"><span>Parameter set</span><select data-preset>${presetOptions(madeValues ? "__made" : "")}</select></label>
       <div class="preset-tools"><button type="button" class="small ghost" data-save>Save as...</button>
         <button type="button" class="small ghost" data-delete hidden>Delete set</button></div>
     </div>
-    ${groups.length > 1 ? `<div class="param-tabs" role="tablist">${groups.map((g) =>
-      `<button type="button" class="small${g === activeGroup ? "" : " ghost"}" data-tab="${esc(g)}">${esc(g)}</button>`).join("")}</div>` : ""}
+    ${sectionsHtml()}
+    <div class="param-tabs" role="tablist" data-tabs${groups.length > 1 ? "" : " hidden"}>${tabsHtml()}</div>
     <form class="param-form" data-form>${formHtml()}</form>
-    ${info.parts.length ? `<div class="field parts-field"><span>Parts</span><div><table class="parts-table">
+    ${info.parts.length && !scoped ? `<div class="field parts-field"><span>Parts</span><div><table class="parts-table">
       <thead><tr><th></th>${info.parts.length > 1 ? `<th title="Ticked parts come out as one object (one STL plus a multi-colour 3MF with each part kept separate), so they print together and you pick a colour for each part when slicing">Together as one object</th>` : ""}<th title="Also save this part as its own STL">Own STL</th></tr></thead>
       <tbody>${info.parts.map((p) => `<tr><td>${esc(p.label)}</td>
         ${info.parts.length > 1 ? `<td><input type="checkbox" data-combine value="${esc(p.name)}"${partChoice.combine.includes(p.name) ? " checked" : ""} aria-label="${esc(p.label)} in the combined object"></td>` : ""}
         <td><input type="checkbox" data-part value="${esc(p.name)}"${partChoice.stl.includes(p.name) ? " checked" : ""} aria-label="${esc(p.label)} as its own STL"></td></tr>`).join("")}
       </tbody></table>${info.parts.length > 1 ? `<small class="muted">Parts ticked under "Together" become one object: you pick a colour for each part when slicing.</small>` : ""}</div></div>` : ""}
-    <label class="field"><span>Save as</span><input type="text" data-variant value="custom" maxlength="60"
+    <label class="field"><span>Save as</span><input type="text" data-variant value="${esc(scope?.variant || "custom")}" maxlength="60"
       title="Name added to the file: ${esc(file.name.replace(/\.[^.]+$/, ""))} - <name>.stl. The same name replaces the last one."></label>
-    <label class="check replace-check"><input type="checkbox" data-replace checked> Replace earlier versions (removes the STLs, 3MF and sliced files made from this file before)</label>
+    ${scoped ? "" : `<label class="check replace-check"><input type="checkbox" data-replace checked> Replace earlier versions (removes the STLs, 3MF and sliced files made from this file before)</label>`}
     <div data-progress></div>
     <div class="dialog-actions"><button class="ghost" data-close>Close</button>
-      <button data-go${toolOk && params.length + info.parts.length ? "" : " disabled"}>Make STL</button></div>`;
+      <button data-go${toolOk && params.length + info.parts.length ? "" : " disabled"}>${esc(goLabel)}</button></div>`;
 
   const $ = (sel) => dlg.querySelector(sel);
   const form = $("[data-form]"), progress = $("[data-progress]"), go = $("[data-go]");
@@ -218,27 +319,58 @@ export async function openCustomizeDialog(file, onDone) {
   function redraw() { form.innerHTML = formHtml(); wire(); }
   wire();
 
-  dlg.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => {
+  const tabsEl = $("[data-tabs]");
+  tabsEl.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (!b || b.disabled) return;
     activeGroup = b.dataset.tab;
-    dlg.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("ghost", x !== b));
+    tabsEl.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("ghost", x !== b));
     form.querySelectorAll("[data-group]").forEach((fs) => (fs.hidden = fs.dataset.group !== activeGroup));
-  }));
+  });
+  $("[data-sections]")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-section]");
+    if (!b || b.disabled) return;
+    read();
+    section = Number(b.dataset.section);
+    groups = section >= 0 ? sections[section].groups : allGroups;
+    if (!groups.includes(activeGroup)) activeGroup = groups[0];
+    $("[data-sections]").querySelectorAll("[data-section]").forEach((x) => x.classList.toggle("ghost", x !== b));
+    tabsEl.innerHTML = tabsHtml();
+    tabsEl.hidden = groups.length < 2;
+    redraw();
+  });
+  const allTabs = $("[data-all-tabs]");
+  if (allTabs) allTabs.onclick = () => {
+    read();
+    groups = allGroups;
+    tabsEl.innerHTML = tabsHtml();
+    tabsEl.hidden = groups.length < 2;
+    redraw();
+    allTabs.replaceWith(Object.assign(document.createElement("span"), { textContent: "Settings shared with other parts only change this part." }));
+  };
 
   presetSel.onchange = () => {
+    if (presetSel.value === "__made") {
+      values = { ...madeValues };
+      del.hidden = true;
+      redraw();
+      return;
+    }
     const set = presets[presetSel.value] || {};
     values = Object.fromEntries(params.map((p) => [p.name, presetSel.value ? fromSaved(p, set[p.name]) : p.value]));
-    variant.value = presetSel.value || "custom";
+    // A part's own Customize keeps its name, so it replaces just that part.
+    if (!scoped) variant.value = presetSel.value || "custom";
     del.hidden = !presetSel.value;
     redraw();
   };
   $("[data-save]").onclick = async () => {
-    const name = (prompt("Name for this parameter set", presetSel.value || variant.value !== "custom" ? variant.value : "") || "").trim();
+    const name = (prompt("Name for this parameter set", presetSel.value && presetSel.value !== "__made" ? presetSel.value : variant.value !== "custom" ? variant.value : "") || "").trim();
     if (!name) return;
     try {
       const r = await api(`/api/parametric/${encodeURIComponent(file.id)}/presets`, json("PUT", { name, values: read() }));
       presets = r.presets;
       presetSel.innerHTML = presetOptions(name);
-      variant.value = name;
+      if (!scoped) variant.value = name;
       del.hidden = false;
       progress.innerHTML = `<div class="notice">Saved "${esc(name)}" next to ${esc(file.name)}.</div>`;
     } catch (e) { progress.innerHTML = `<div class="notice error">${esc(e.message)}</div>`; }
@@ -255,7 +387,7 @@ export async function openCustomizeDialog(file, onDone) {
   };
   $("[data-close]").onclick = () => dlg.close();
 
-  const lock = (on) => dlg.querySelectorAll("select, input, [data-save], [data-delete], [data-tab]").forEach((x) => (x.disabled = on));
+  const lock = (on) => dlg.querySelectorAll("select, input, [data-save], [data-delete], [data-tab], [data-section]").forEach((x) => (x.disabled = on));
   go.onclick = async () => {
     const body = {
       file_id: file.id, values: read(), variant: variant.value.trim() || "custom",
@@ -263,12 +395,16 @@ export async function openCustomizeDialog(file, onDone) {
       parts: [...dlg.querySelectorAll("[data-part]:checked")].map((c) => c.value),
       combine: [...dlg.querySelectorAll("[data-combine]:checked")].map((c) => c.value),
     };
+    if (scoped) {
+      body.parts = scope.combined ? [] : [...scope.parts];
+      body.combine = scope.combined ? [...scope.parts] : [];
+    }
     if (body.combine.length < 2) body.combine = [];
     if (info.parts.length && !body.parts.length && !body.combine.length) {
       progress.innerHTML = `<div class="notice error">Tick at least one part (or two to put together).</div>`;
       return;
     }
-    if (info.parts.length) saveParts(file.id, { stl: body.parts, combine: body.combine });
+    if (info.parts.length && !scoped) saveParts(file.id, { stl: body.parts, combine: body.combine });
     // Only send what differs from the file, so the file's own formulas and
     // unit handling stay in charge of everything else.
     const changed = {};
@@ -285,7 +421,7 @@ export async function openCustomizeDialog(file, onDone) {
     } catch (e) {
       progress.innerHTML = `<div class="notice error">${esc(e.message)}</div>`;
       go.disabled = false;
-      go.textContent = "Make STL";
+      go.textContent = goLabel;
       lock(false);
       return;
     }
@@ -306,7 +442,7 @@ export async function openCustomizeDialog(file, onDone) {
           finished = { ...job, next: { printer: b.dataset.next, file: three } };
           dlg.close();
         }));
-        go.textContent = "Make STL";
+        go.textContent = goLabel;
         go.disabled = false;
         lock(false);
         $("[data-close]").textContent = "Show it";
@@ -314,7 +450,7 @@ export async function openCustomizeDialog(file, onDone) {
       }
       if (job.state === "failed") {
         progress.innerHTML = `<div class="notice error">${esc(job.message)}${job.log ? `<details><summary>${tool} log</summary><pre>${esc(job.log.slice(-3000))}</pre></details>` : ""}</div>`;
-        go.textContent = "Make STL";
+        go.textContent = goLabel;
         go.disabled = false;
         lock(false);
         return;

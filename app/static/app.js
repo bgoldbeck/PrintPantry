@@ -10,7 +10,9 @@
 import { createViewer, renderThumbnail, renderMeshThumbnail, renderToolpathThumbnail, mulM, turnM, downM, isIdentity, IDENTITY3 } from "./viewer.js";
 import { canPrintOn, loadPrinters, openPrintDialog, printerById, printersPage, startPrinterDock, startPrinterStrip, stateBadge } from "./printers.js";
 import { loadSlicer, openSliceDialog, slicerPrinters } from "./slicing.js";
-import { openCustomizeDialog } from "./parametric.js";
+import { openCustomizeDialog, parametricInfo, customizeScope, madeWithSettings } from "./parametric.js";
+// STL id -> its source and part scope, for "Customize <part>" on the model page.
+const CUSTOMIZE_SCOPES = new Map();
 import { swatchHtml } from "./filament.js";
 import { historyPage, historyPanel } from "./history.js";
 import { guidePanel } from "./guide.js";
@@ -789,6 +791,7 @@ async function modelPage(id) {
     const c = e.target.closest("[data-customize]");
     if (c) {
       const pf = m.files.find((x) => x.id === c.dataset.customize);
+      const scope = c.dataset.scopeFor ? CUSTOMIZE_SCOPES.get(c.dataset.scopeFor)?.scope || null : null;
       if (pf) openCustomizeDialog(pf, async (job) => {
         SHOW_FILE = job.output_ids?.[0] || null;
         await refreshLibrary();
@@ -801,7 +804,7 @@ async function modelPage(id) {
           const f = fresh?.files.find((x) => x.id === id);
           if (f) openSliceDialog(f, job.next.printer, async () => { await refreshLibrary(); route(); });
         }
-      });
+      }, scope);
       return;
     }
     const b = e.target.closest("[data-slice]");
@@ -1114,6 +1117,58 @@ async function modelPage(id) {
     const del = actions.querySelector("[data-delete-row]");
     if (del && current) del.innerHTML = deleteBtnHtml();
   }
+  // A part made by Customize gets its own Customize: that part's settings
+  // only, starting from what it was made with, and only it is made again.
+  const scadInfo = new Map(); // source id -> its parameters (renders change after Customize)
+  function customizeBtnHtml(f) {
+    const hit = CUSTOMIZE_SCOPES.get(f.id);
+    if (hit?.scope?.parts.length) {
+      return `<button class="small" data-customize="${hit.source.id}" data-scope-for="${f.id}" title="Change ${esc(hit.scope.label)}'s settings and make just it again (${esc(hit.scope.variant)}); the other parts stay">Customize ${esc(hit.scope.label)}</button>`;
+    }
+    const pf = (hit?.source) || parametric[0];
+    return `<button class="small" data-customize="${pf.id}" title="Change the parameters (text, sizes...) and make new STLs on the NAS">Customize ${esc(pf.kind === "scad" ? "(OpenSCAD)" : "text, size...")}</button>`;
+  }
+  async function findCustomizeScope(f) {
+    const stem = (x) => x.name.replace(/\.[^.]+$/, "").toLowerCase();
+    const source = parametric.find((p) => f.name.toLowerCase().startsWith(`${stem(p)} - `));
+    if (!source) return;
+    try {
+      if (!scadInfo.has(source.id)) scadInfo.set(source.id, parametricInfo(source.id, true));
+      const info = await scadInfo.get(source.id);
+      const scope = customizeScope(source, info, f.name);
+      CUSTOMIZE_SCOPES.set(f.id, { source, scope, made: madeWithSettings(info, scope) });
+    } catch { return; }
+    if (current !== f) return;
+    const slot = actions.querySelector("[data-customize-slot]");
+    if (slot) slot.innerHTML = customizeBtnHtml(f);
+    paintMadeWith(f);
+  }
+  // "Made with": the settings this part was built with, by tab; the ones
+  // changed from the file's defaults stand out.
+  const MADE_OPEN = "pp.model.madeWith";
+  function paintMadeWith(f) {
+    const el = actions.querySelector("[data-made-with]");
+    const hit = CUSTOMIZE_SCOPES.get(f.id);
+    if (!el) return;
+    const rows = hit?.made;
+    if (!rows?.length) {
+      el.hidden = !hit?.scope;
+      el.innerHTML = hit?.scope ? `<p class="muted">Settings for ${esc(hit.scope.label || f.name)} weren't recorded (made before Print Pantry kept them). Make it again with Customize to keep them.</p>` : "";
+      return;
+    }
+    let open = true;
+    try { open = localStorage.getItem(MADE_OPEN) !== "0"; } catch { /* private mode */ }
+    const byGroup = new Map();
+    for (const r of rows) (byGroup.get(r.group) || byGroup.set(r.group, []).get(r.group)).push(r);
+    el.hidden = false;
+    el.innerHTML = `<details${open ? " open" : ""}><summary>Made with <span class="muted">${esc(hit.scope.label || "")}${hit.scope.label ? " · " : ""}${esc(hit.scope.variant)}${rows[0].from ? " · from the saved set" : ""}</span></summary>
+      <div class="made-with-edit"><button type="button" class="small ghost" data-customize="${hit.source.id}" data-scope-for="${f.id}" title="Open these settings, change them and make ${esc(hit.scope.label || "it")} again">Edit &amp; remake ${esc(hit.scope.label || "")}</button></div>
+      <div class="made-with-groups">${[...byGroup].map(([g, rs]) => `<div class="made-with-group"><h4>${esc(g)}</h4><dl>${rs.map((r) =>
+        `<dt>${esc(r.label)}</dt><dd${r.changed ? ' class="changed"' : ""} title="${r.changed ? "Changed from the file's default" : "The file's default"}">${esc(r.value)}</dd>`).join("")}</dl></div>`).join("")}</div></details>`;
+    el.querySelector("details").addEventListener("toggle", (e) => {
+      try { localStorage.setItem(MADE_OPEN, e.target.open ? "1" : "0"); } catch { /* private mode */ }
+    });
+  }
   // Delete follows the same rule as Slice: the ticked parts, or the
   // highlighted part when none is ticked. Named on the button.
   function deleteBtnHtml() {
@@ -1200,7 +1255,7 @@ async function modelPage(id) {
       </div>
       <div class="stl-action-rows">
         <div class="stl-actions-primary">
-          ${parametric.length ? `<button class="small" data-customize="${parametric[0].id}" title="Change the parameters (text, sizes...) and make new STLs on the NAS">Customize ${esc(parametric[0].kind === "scad" ? "(OpenSCAD)" : "text, size...")}</button>` : ""}
+          ${parametric.length ? `<span data-customize-slot>${customizeBtnHtml(f)}</span>` : ""}
           <button class="small${parametric.length ? " ghost" : ""}" data-open="${f.id}" title="Open this STL in your slicer to make a new project 3MF">Create New Source
             <span class="muted">in <span class="slicer-name">${esc(slicerName())}</span></span></button>
           ${sliceHtml}
@@ -1211,8 +1266,10 @@ async function modelPage(id) {
           <button type="button" class="small ghost" data-replace-file="${f.id}" data-file-name="${esc(f.name)}" title="Swap in a new STL from your computer. Name, matched 3MFs, tags and history stay">Replace</button>
           <span class="stl-delete-btn" data-delete-row>${deleteBtnHtml()}</span>
         </div>
-      </div>`;
+      </div>
+      <div class="made-with" data-made-with hidden></div>`;
     showSources(f);
+    findCustomizeScope(f);
     current = f;
     laying = false;
     viewer.setPicking(false);

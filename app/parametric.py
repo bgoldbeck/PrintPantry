@@ -12,6 +12,10 @@ The app reads the parameters itself (no OpenSCAD or FreeCAD needed for that):
       /* [Hidden] */               nothing after this is shown
       // PrintPantry parts: Plate, Letters   parts, like a FreeCAD file's: each
                                    is rendered with part="<name>" set
+      // PrintPantry part settings: Plate, Letters = Text, Shape; Stand = Stand
+                                   which tabs each part's own Customize shows
+                                   (without it: tabs named like a part go to
+                                   that part, the rest to the other parts)
 
   Only plain values (numbers, strings, true/false, number lists) before the
   first module or function count, as in OpenSCAD's own Customizer.
@@ -55,6 +59,7 @@ _ASSIGN = re.compile(r"^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(.+?)\s*;\s*(?://\s*
 _GROUP = re.compile(r"^\s*/\*\s*\[\s*(.+?)\s*\]\s*\*/\s*$")
 _DEF = re.compile(r"^\s*(module|function)\b")
 _PARTS = re.compile(r"^\s*//\s*PrintPantry parts\s*:\s*(.+?)\s*$", re.IGNORECASE)
+_PART_SETTINGS = re.compile(r"^\s*//\s*PrintPantry part settings\s*:\s*(.+?)\s*$", re.IGNORECASE)
 
 
 def _strip_code(line: str, in_block: bool) -> tuple[str, bool, int]:
@@ -196,7 +201,66 @@ def parse_scad(text: str) -> dict:
                 comment = ""
         _, in_block, d = _strip_code(line, in_block)
         depth = max(0, depth + d)
-    return {"params": params, "parts": scad_parts(text)}
+    return {"params": params, "parts": scad_parts(text), "part_settings": scad_part_settings(text)}
+
+
+def scad_part_settings(text: str) -> dict[str, list[str]]:
+    """"// PrintPantry part settings: A, B = Tab1, Tab2; C = Tab3" -> {A: [...], B: [...], C: [...]}."""
+    out: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        m = _PART_SETTINGS.match(line)
+        if not m:
+            continue
+        for chunk in m.group(1).split(";"):
+            if "=" not in chunk:
+                continue
+            names, tabs = chunk.split("=", 1)
+            groups = [g.strip() for g in tabs.split(",") if g.strip()]
+            for n in (x.strip() for x in names.split(",")):
+                if n:
+                    out[n] = list(dict.fromkeys(out.get(n, []) + groups))
+    return out
+
+
+def _words(name: str) -> set[str]:
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w
+            for w in re.findall(r"[a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", str(name)).lower()) if len(w) >= 3}
+
+
+def part_groups(params: list[dict], parts: list[dict], explicit: dict | None = None) -> dict[str, list[str]]:
+    """Which parameter tabs belong to each part, for a part's own Customize.
+    The file's "PrintPantry part settings" line wins. Otherwise a tab named
+    like a part ("Stand", "Price tags") goes to that part and the other tabs
+    to the parts no tab is named after. Nothing matched: every part, every tab."""
+    groups = list(dict.fromkeys(p["group"] for p in params))
+    names = [p["name"] for p in parts]
+    if not names or not groups:
+        return {}
+    explicit = explicit or {}
+    if explicit:
+        known = {n: [g for g in explicit.get(n, []) if g in groups] for n in names}
+        return {n: (known[n] or groups) for n in names}
+    def first(name: str) -> str:
+        w = re.findall(r"[a-z0-9]+", str(name).lower())
+        return w[0].rstrip("s") if w else ""
+
+    def named_after(group: str, part: str) -> bool:
+        # "Stand" ~ Stand, "Price tags" ~ Price tag and Price text; "Text" is not Price text's.
+        return bool(_words(part)) and (_words(part) <= _words(group) or first(part) == first(group))
+
+    match = {n: [g for g in groups if named_after(g, n)] for n in names}
+    claimed = {g for gs in match.values() for g in gs}
+    if not claimed:
+        return {n: groups for n in names}
+    rest = [g for g in groups if g not in claimed]
+    unmatched = [n for n in names if not match[n]]
+    out = {}
+    for n in names:
+        gs = match[n] if match[n] else rest
+        if not unmatched:  # every part has its own tab: shared tabs go to all
+            gs = gs + rest
+        out[n] = [g for g in groups if g in gs] or groups
+    return out
 
 
 def scad_parts(text: str) -> list[dict]:
@@ -453,10 +517,42 @@ def read_params(f, path: Path) -> dict:
         raise HTTPException(400, f"Can't read {f.name}: {exc}") from exc
 
 
-def make_router(client, resolve, rescan, make_id, orientations=None) -> APIRouter:
+RENDERS_KEY = "parametric_renders"
+
+
+class RenderLog:
+    """The values each Customize output was last made with, so a part's own
+    Customize starts from them: {file_id: {variant: {part or "combine": {...}}}}."""
+
+    def __init__(self, store=None):
+        self.store = store
+        self._mem: dict = {}
+
+    def _all(self) -> dict:
+        return (self.store.get(RENDERS_KEY, {}) or {}) if self.store else self._mem
+
+    def get(self, file_id: str) -> dict:
+        return self._all().get(file_id, {})
+
+    def record(self, file_id: str, variant: str, values: dict, parts: list[str], combine: list[str]) -> None:
+        data = self._all()
+        mine = data.setdefault(file_id, {}).setdefault(variant, {})
+        if combine:
+            mine["combine"] = {"parts": combine, "values": values}
+        for p in parts:
+            mine[p] = {"values": values}
+        if not parts and not combine:
+            mine[""] = {"values": values}  # a file without parts: the one STL
+        if self.store:
+            self.store.set(RENDERS_KEY, data)
+
+
+def make_router(client, resolve, rescan, make_id, orientations=None, store=None) -> APIRouter:
     """``client``: SlicerClient for the slicer container (it also renders).
     ``resolve(file_id)`` -> (LibFile, Path) or 404; ``rescan()`` blocks.
-    ``orientations``: the saved print rotations; new STLs get auto-orient's."""
+    ``orientations``: the saved print rotations; new STLs get auto-orient's.
+    ``store``: the app's Store, to remember what each output was made with."""
+    renders = RenderLog(store)
     router = APIRouter(prefix="/api/parametric")
     rescanned: set[str] = set()
     lock = threading.Lock()
@@ -477,8 +573,9 @@ def make_router(client, resolve, rescan, make_id, orientations=None) -> APIRoute
                 tools = client.call("GET", "/render/tools")
             except HTTPException as exc:
                 tools = {"error": exc.detail}
+        info["part_groups"] = part_groups(info["params"], info["parts"], info.pop("part_settings", None))
         return {"file": {"id": f.id, "name": f.name, "kind": f.kind}, **info,
-                "presets": load_presets(path, f.kind), "tools": tools}
+                "presets": load_presets(path, f.kind), "tools": tools, "renders": renders.get(f.id)}
 
     @router.put("/{file_id}/presets")
     def put_preset(file_id: str, req: PresetRequest):
@@ -516,6 +613,10 @@ def make_router(client, resolve, rescan, make_id, orientations=None) -> APIRoute
         if f.kind == "fcstd":
             body["cells"] = {p["name"]: [p["sheet"], p["cell"]] for p in info["params"] if p["name"] in values}
         job = client.call("POST", "/render", json=body)
+        try:
+            renders.record(f.id, body["variant"], values, body.get("parts", []), body.get("combine", []))
+        except Exception as exc:  # noqa: BLE001 - only a convenience for next time
+            log.warning("couldn't remember render values: %s", exc)
         log.info("render job %s: %s (%s)", job.get("id"), f.relpath, body["variant"])
         return job
 
