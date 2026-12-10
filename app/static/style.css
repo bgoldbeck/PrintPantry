@@ -1519,7 +1519,10 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .part-btn .part-tick:hover { border-color: var(--accent, #e8873a); }
 .part-btn.on-plate .part-tick { background: var(--accent, #e8873a); border-color: var(--accent, #e8873a); }
 .part-btn.on-plate .part-tick::after { content: "✓"; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
-.part-btn[aria-pressed="true"] .part-tick { cursor: default; }
+.part-btn.on-plate:not([aria-pressed="true"]) {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+}
 .part-btn .part-name { flex: 1; }
 .slice-row { display: contents; }
 .viewer .parts-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; background: var(--surface); padding: 4px 10px; border-radius: 10px;
