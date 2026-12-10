@@ -151,6 +151,22 @@ export function customizeScope(source, info, stlName) {
   return null;
 }
 
+// Parts of one design printed in two colours (Price tag + Price text, Sign
+// plate + Sign raised): same variant, and the file gives them the same
+// settings tabs, fewer than all of them. Returns the partner STLs from `stls`.
+export function colourPartners(source, info, scope, stls) {
+  if (!scope || scope.combined || scope.parts.length !== 1) return [];
+  const all = new Set((info.params || []).map((p) => p.group));
+  const key = (n) => (info.part_groups?.[n] || []).join("|");
+  const mine = key(scope.parts[0]);
+  if (!mine || mine.split("|").length >= all.size) return [];
+  return stls.filter((x) => {
+    const s = customizeScope(source, info, x.name);
+    return s && !s.combined && s.variant === scope.variant && s.parts.length === 1
+      && s.parts[0] !== scope.parts[0] && key(s.parts[0]) === mine;
+  });
+}
+
 // The settings a Customize part was made with, for its own tabs: [{group,
 // label, value, changed}], or null when Print Pantry didn't record them.
 export function madeWithSettings(info, scope) {
