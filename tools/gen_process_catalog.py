@@ -28,7 +28,11 @@ BASIC = {"outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "interna
          "gap_infill_speed", "support_speed", "bridge_speed", "default_acceleration", "ironing_type",
          "line_width", "brim_type", "support_style", "raft_layers", "support_object_xy_distance",
          "support_bottom_z_distance", "internal_solid_infill_pattern", "detect_thin_wall",
-         "slow_down_layers", "enable_overhang_speed", "skirt_distance"}
+         "slow_down_layers", "enable_overhang_speed", "skirt_distance",
+         # scarf joint seams (hide the seam): Brandon, 2026-12-10
+         "seam_slope_type", "seam_slope_conditional", "scarf_angle_threshold", "seam_slope_min_length",
+         "seam_slope_steps", "seam_slope_start_height", "seam_slope_inner_walls", "seam_slope_entire_loop",
+         "scarf_joint_speed", "wipe_on_loops"}
 TYPES = {"coBool": "bool", "coBools": "bool", "coInt": "int", "coInts": "int",
          "coFloat": "float", "coFloats": "float", "coPercent": "percent", "coPercents": "percent",
          "coFloatOrPercent": "floatpct", "coFloatsOrPercents": "floatpct", "coEnum": "enum",

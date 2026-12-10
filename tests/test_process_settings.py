@@ -24,7 +24,8 @@ def test_catalog_has_orca_tabs_and_basics():
     for key in ("layer_height", "wall_loops", "sparse_infill_density", "sparse_infill_pattern", "outer_wall_speed",
                 "enable_support", "support_type", "brim_type", "top_shell_layers"):
         assert key in cat and not cat[key].get("advanced"), key
-    assert cat["seam_slope_type"].get("advanced")
+    assert not cat["seam_slope_type"].get("advanced")  # scarf seams are basic (2026-12-10)
+    assert cat["seam_gap"].get("advanced")
     # Nothing that runs programs or holds G-code.
     assert not any(service.NO_OVERRIDE.search(k) for k in cat)
 

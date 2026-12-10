@@ -170,7 +170,6 @@
        "key": "seam_slope_type",
        "label": "Scarf joint seam (beta)",
        "type": "enum",
-       "advanced": true,
        "tooltip": "Use scarf joint to minimize seam visibility and increase seam strength.",
        "choices": [
         [
@@ -191,14 +190,12 @@
        "key": "seam_slope_conditional",
        "label": "Conditional scarf joint",
        "type": "bool",
-       "advanced": true,
        "tooltip": "Apply scarf joints only to smooth perimeters where traditional seams do not conceal the seams at sharp corners effectively."
       },
       {
        "key": "scarf_angle_threshold",
        "label": "Conditional angle threshold",
        "type": "int",
-       "advanced": true,
        "tooltip": "This option sets the threshold angle for applying a conditional scarf joint seam.\nIf the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°.",
        "unit": "°",
        "min": 0,
@@ -217,7 +214,6 @@
        "key": "scarf_joint_speed",
        "label": "Scarf joint speed",
        "type": "floatpct",
-       "advanced": true,
        "tooltip": "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls. If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%.",
        "unit": "mm/s or %",
        "min": 1
@@ -226,7 +222,6 @@
        "key": "seam_slope_start_height",
        "label": "Scarf start height",
        "type": "floatpct",
-       "advanced": true,
        "tooltip": "Start height of the scarf.\nThis amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0.",
        "unit": "mm or %",
        "min": 0
@@ -235,14 +230,12 @@
        "key": "seam_slope_entire_loop",
        "label": "Scarf around entire wall",
        "type": "bool",
-       "advanced": true,
        "tooltip": "The scarf extends to the entire length of the wall."
       },
       {
        "key": "seam_slope_min_length",
        "label": "Scarf length",
        "type": "float",
-       "advanced": true,
        "tooltip": "Length of the scarf. Setting this parameter to zero effectively disables the scarf.",
        "unit": "mm",
        "min": 0
@@ -251,7 +244,6 @@
        "key": "seam_slope_steps",
        "label": "Scarf steps",
        "type": "int",
-       "advanced": true,
        "tooltip": "Minimum number of segments of each scarf.",
        "min": 1
       },
@@ -268,7 +260,6 @@
        "key": "seam_slope_inner_walls",
        "label": "Scarf joint for inner walls",
        "type": "bool",
-       "advanced": true,
        "tooltip": "Use scarf joint for inner walls as well."
       },
       {
@@ -291,7 +282,6 @@
        "key": "wipe_on_loops",
        "label": "Wipe on loops",
        "type": "bool",
-       "advanced": true,
        "tooltip": "To minimize the visibility of the seam in a closed loop extrusion, a small inward movement is executed before the extruder leaves the loop."
       },
       {

@@ -47,6 +47,8 @@ class SliceRequest(BaseModel):
     auto_orient: bool = True
     # Size: x, y, z factors on the bed's axes (1 = as is), after orienting.
     scale: list[float] = []
+    # Pause the print before these layers (1-based), e.g. to swap colour or drop in magnets.
+    pause_layers: list[int] = []
 
 
 class ProcessPresetBody(BaseModel):
