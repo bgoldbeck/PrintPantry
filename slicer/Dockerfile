@@ -59,6 +59,9 @@ COPY --from=extract /opt/orca /opt/orca
 COPY --from=cad /opt/freecad /opt/freecad
 COPY --from=cad /opt/openscad /opt/openscad
 COPY slicer/*.py slicer/fonts.conf /srv/slicer/
+# Market sign fonts (OFL/Apache, fine for signs that are sold).
+COPY slicer/fonts/market/ /usr/local/share/fonts/market/
+RUN chmod -R a+rX /usr/local/share/fonts && fc-cache -f >/dev/null
 # The service runs as uid 568 (TrueNAS "apps"). FreeCAD asks the user database
 # for its home folder and crashes at start when the uid has no entry, so add one.
 RUN groupadd -g 568 apps && useradd -u 568 -g 568 -d /tmp -M -s /usr/sbin/nologin apps
