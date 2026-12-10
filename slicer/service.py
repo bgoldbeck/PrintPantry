@@ -43,6 +43,7 @@ import calibration as C
 import layout as L
 import objects as O
 import orient as OR
+import pauses as PZ
 import presets as P
 import project
 import render as R
@@ -367,6 +368,8 @@ class Job:
     auto_orient: bool = False  # turn STLs without a saved rotation to the least overhang
     scale: tuple | None = None  # (x, y, z) factors on the bed's axes, after orienting; None = as is
     temps: list = field(default_factory=list)  # per filament slot: {nozzle, nozzle_first, bed, bed_first} (°C)
+    pause_layers: list = field(default_factory=list)  # pause before these layers (1-based, see pauses.py)
+    pauses: list = field(default_factory=list)  # pauses added: [{layer, z}]
     calib: dict = field(default_factory=dict)  # set for calibration prints (kind, test, toolhead, base, blocks)
     render: dict = field(default_factory=dict)  # set for parametric renders (see render.py)
     state: str = "queued"  # queued | running | done | failed
@@ -551,6 +554,10 @@ def submit(body: dict) -> Job:
         scale = O.clean_scale(body.get("scale"))
     except O.ScaleError as exc:
         raise BadRequest(str(exc)) from None
+    try:
+        pause_layers = PZ.clean_layers(body.get("pause_layers"))
+    except PZ.PauseError as exc:
+        raise BadRequest(str(exc)) from None
     job = Job(
         id=uuid.uuid4().hex[:12], path=path, printer=printer.id, mode=mode,
         machine=str(body.get("machine", "")), process=str(body.get("process", "")),
@@ -561,6 +568,7 @@ def submit(body: dict) -> Job:
         overrides=clean_overrides(body.get("overrides")),
         orient=clean_orient(body.get("orient")), auto_orient=bool(body.get("auto_orient")),
         temps=clean_temps(body.get("temps")), scale=scale,
+        pause_layers=pause_layers,
     )
     if job.by_object:
         job.keep_positions = False  # each STL its own object, printed whole one after another
@@ -1002,6 +1010,8 @@ def run_job(job: Job) -> None:
         for plate in result.get("sliced_plates", []) or []:
             if plate.get("warning_message"):
                 job.warnings.append(f"Plate {plate.get('id')}: {plate['warning_message']}")
+        if job.pause_layers:
+            add_pauses(job, printer, out)
         job.outputs = publish(job, printer, src, out)
         if not job.outputs:
             raise RuntimeError("The slicer finished but wrote no files")
@@ -1162,6 +1172,29 @@ def run_slicer(args: list[str], work: Path, out: Path) -> tuple[subprocess.Compl
         except ValueError:
             result = {}
     return proc, result
+
+
+def add_pauses(job: Job, printer: Printer, out: Path) -> None:
+    """Put the printer's pause command before the chosen layers (pauses.py)."""
+    files = [out / "result.gcode.3mf"] if printer.output == "gcode.3mf" else sorted(out.glob("plate_*.gcode"))
+    added: dict[int, dict] = {}
+    missing: set[int] | None = None
+    try:
+        for f in files:
+            if f.is_file():
+                a, m = PZ.pause_output(f, job.pause_layers)
+                for p in a:
+                    added.setdefault(p["layer"], p)
+                missing = set(m) if missing is None else missing & set(m)
+    except PZ.PauseError as exc:
+        job.warnings.append(f"No pauses added: {exc}")
+        return
+    job.pauses = [added[k] for k in sorted(added)]
+    if missing:
+        job.warnings.append("No pause at layer " + ", ".join(map(str, sorted(missing)))
+                            + ": this print doesn't have that many layers")
+    if job.pauses:
+        job.log += "pauses before layers: " + ", ".join(str(p["layer"]) for p in job.pauses) + "\n"
 
 
 def publish(job: Job, printer: Printer, src: Path, out: Path) -> list[str]:

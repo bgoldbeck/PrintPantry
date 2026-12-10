@@ -92,6 +92,18 @@ function spaced(sizes, total, gap, edge) {
   let pos = end;
   return sizes.map((s) => { const c = pos + s / 2; pos += s + between; return c; });
 }
+// "Pause at layers" text ("12, 30" or "12 30") -> sorted unique layer numbers.
+export function parsePauses(text) {
+  const parts = String(text).split(/[\s,;]+/).filter(Boolean);
+  const out = new Set();
+  for (const p of parts) {
+    const n = Number(p);
+    if (!Number.isInteger(n) || n < 2) throw new Error(`Pause at layers: "${p}" isn't a layer number (2 or more)`);
+    out.add(n);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
 export function spreadCopies(rects, copies, bed, gap = GAP, edge = EDGE) {
   if (!bed) return null;
   const [W, D] = bed;
@@ -281,6 +293,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
           <div data-temps></div>
           <div data-process-panel></div>
           <div data-copies></div>
+          <label class="field" title="The printer stops before printing each of these layers (layer numbers as OrcaSlicer's preview and the printer's screen show them, counting from 1), so you can swap filament or drop in magnets or nuts. Resume on the printer. P1S uses M400 U1, U1 uses its pause (M600).">
+            <span>Pause at layers</span><input type="text" data-pauses inputmode="numeric" placeholder="e.g. 12, 30" autocomplete="off"></label>
           <div data-scale></div>
           <div data-prime></div>
           <div data-orient></div>
@@ -1037,7 +1051,11 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
 
   go.onclick = async () => {
     let overrides, temps;
-    try { overrides = panel.overrides(); temps = tempsBody(); } catch (e) {
+    let pauseLayers = [];
+    try {
+      overrides = panel.overrides(); temps = tempsBody();
+      pauseLayers = parsePauses($("[data-pauses]")?.value || "");
+    } catch (e) {
       progress.innerHTML = `<div class="notice error">${esc(e.message)}</div>`;
       return;
     }
@@ -1076,6 +1094,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       if (cols.some(Boolean)) body.colours = cols;
     }
     if (objs.copies > 1) body.copies = objs.copies;
+    if (pauseLayers.length) body.pause_layers = pauseLayers;
     if (scaled()) body.scale = objs.scale.map((v) => Math.round(v * 1e5) / 1e5);
     if (printAfter?.checked) body.print_after = true;
     const byType = {};
@@ -1111,8 +1130,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       if (job.state === "done" || job.state === "failed") running = null;
       if (job.state === "done") {
         const warn = job.warnings?.length ? `<div class="notice warn"><ul>${job.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : "";
+        const paused = job.pauses?.length ? `<div class="usage">⏸ Pauses before layer ${job.pauses.map((p) => `${p.layer}${p.z != null ? ` (${p.z} mm)` : ""}`).join(", ")}</div>` : "";
         const used = (job.usage || []).map((g, i) => (g > 0 ? `<span class="used">${swatch(slotColour(i))} ${esc(slotTag(i))} ${g < 10 ? g.toFixed(1) : Math.round(g)} g</span>` : "")).join("");
-        progress.innerHTML = `<div class="notice success"><span class="notice-icon">✓</span><div class="notice-body"><strong>Done in ${secs} s!</strong> Saved ${job.outputs.map((p) => `<code>${esc(p.split("/").pop())}</code>`).join(", ")}.${used ? `<div class="usage">${used}</div>` : ""}</div></div>${warn}`;
+        progress.innerHTML = `<div class="notice success"><span class="notice-icon">✓</span><div class="notice-body"><strong>Done in ${secs} s!</strong> Saved ${job.outputs.map((p) => `<code>${esc(p.split("/").pop())}</code>`).join(", ")}.${used ? `<div class="usage">${used}</div>` : ""}${paused}</div></div>${warn}`;
         go.textContent = "Done";
         $("[data-close]").textContent = "Close";
         dlg.addEventListener("close", () => onDone?.(job), { once: true });

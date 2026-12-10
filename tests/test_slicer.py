@@ -263,6 +263,12 @@ def test_submit_validates(svc, monkeypatch):
         service.submit({"path": "Tools/hook.3mf", "printer": "u1", "machine": "m", "process": "p", "filaments": ["f"] * 5})
     job = service.submit({"path": "Tools/hook.3mf", "printer": "u1", "machine": "m", "process": "p", "filaments": ["f"]})
     assert job.state == "queued" and service.QUEUE.get_nowait() == job.id
+    with pytest.raises(service.BadRequest, match="from 2 up"):
+        service.submit({"path": "Tools/hook.3mf", "printer": "u1", "machine": "m", "process": "p", "filaments": ["f"],
+                        "pause_layers": [1]})
+    job = service.submit({"path": "Tools/hook.3mf", "printer": "u1", "machine": "m", "process": "p", "filaments": ["f"],
+                          "pause_layers": [30, 12]})
+    assert job.pause_layers == [12, 30]
 
 
 def test_build_settings_writes_flat_presets(svc, tmp_path):
