@@ -890,16 +890,28 @@ async function modelPage(id) {
   modelPageClick = async (e) => {
     const del = e.target.closest("[data-delete-file]");
     if (del) {
-      const ok = await confirmDialog({ title: "Delete file?",
-        text: `<strong>${esc(del.dataset.fileName)}</strong> will be deleted from the library on the NAS. Print history keeps its entries.` });
+      // One id, or several (comma-separated) when parts are ticked.
+      const ids = del.dataset.deleteFile.split(",").filter(Boolean);
+      const names = del.dataset.fileName.split("\n");
+      const many = ids.length > 1;
+      const ok = await confirmDialog({ title: many ? `Delete ${ids.length} files?` : "Delete file?",
+        text: many
+          ? `These ${ids.length} files will be deleted from the library on the NAS. Print history keeps its entries.<br><br>${names.map((n) => `<strong>${esc(n)}</strong>`).join("<br>")}`
+          : `<strong>${esc(names[0])}</strong> will be deleted from the library on the NAS. Print history keeps its entries.`,
+        actionLabel: many ? `Delete ${ids.length} files` : "Delete" });
       if (!ok) return;
-      try {
-        await api(`/api/files/${del.dataset.deleteFile}`, { method: "DELETE" });
-        await refreshLibrary();
-        route();
-      } catch (err) {
-        alert(err.message);
+      const failed = [];
+      for (const [i, id] of ids.entries()) {
+        try {
+          await api(`/api/files/${id}`, { method: "DELETE" });
+        } catch (err) {
+          failed.push(`${names[i] || id}: ${err.message}`);
+        }
       }
+      // Re-rendering the page also clears the ticks.
+      await refreshLibrary();
+      route();
+      if (failed.length) alert(`Couldn't delete:\n${failed.join("\n")}`);
       return;
     }
     const add = e.target.closest("[data-add-stl]");
@@ -1099,6 +1111,17 @@ async function modelPage(id) {
   function paintSliceRow() {
     const row = actions.querySelector("[data-slice-row]");
     if (row && current) row.innerHTML = sliceRowHtml(current);
+    const del = actions.querySelector("[data-delete-row]");
+    if (del && current) del.innerHTML = deleteBtnHtml();
+  }
+  // Delete follows the same rule as Slice: the ticked parts, or the
+  // highlighted part when none is ticked. Named on the button.
+  function deleteBtnHtml() {
+    const sel = toSlice();
+    if (!sel.length) return "";
+    const label = sel.length === 1 ? (stls.length > 1 ? `Delete ${partName(sel[0])}` : "Delete") : sel.length <= 3 ? `Delete ${sel.map(partName).join(" + ")}` : `Delete ${sel.length} ticked parts`;
+    const tip = sel.length === 1 ? `Delete ${sel[0].name} (print history stays)` : `Delete ${sel.length} STLs: ${sel.map((x) => x.name).join(", ")} (print history stays)`;
+    return `<button type="button" class="small ghost danger-text" data-delete-file="${sel.map((x) => x.id).join(",")}" data-file-name="${esc(sel.map((x) => x.name).join("\n"))}" title="${esc(tip)}">${esc(label)}</button>`;
   }
   actions.addEventListener("change", (e) => {
     const sel = e.target.closest("[data-slice-printer]");
@@ -1186,7 +1209,7 @@ async function modelPage(id) {
           <a class="button small ghost" href="${fileUrl(f.id, true)}" title="Download ${esc(f.name)}" aria-label="Download ${esc(f.name)}">Download</a>
           <button type="button" class="small ghost" data-rename-file="${f.id}" data-file-name="${esc(f.name)}" title="Rename this STL file">Rename</button>
           <button type="button" class="small ghost" data-replace-file="${f.id}" data-file-name="${esc(f.name)}" title="Swap in a new STL from your computer. Name, matched 3MFs, tags and history stay">Replace</button>
-          <button type="button" class="small ghost danger-text stl-delete-btn" data-delete-file="${f.id}" data-file-name="${esc(f.name)}" title="Delete this STL (print history stays)">Delete</button>
+          <span class="stl-delete-btn" data-delete-row>${deleteBtnHtml()}</span>
         </div>
       </div>`;
     showSources(f);
