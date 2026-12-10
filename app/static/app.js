@@ -10,7 +10,7 @@
 import { createViewer, renderThumbnail, renderMeshThumbnail, renderToolpathThumbnail, mulM, turnM, downM, isIdentity, IDENTITY3 } from "./viewer.js";
 import { canPrintOn, loadPrinters, openPrintDialog, printerById, printersPage, startPrinterDock, startPrinterStrip, stateBadge } from "./printers.js";
 import { loadSlicer, openSliceDialog, slicerPrinters } from "./slicing.js";
-import { openCustomizeDialog, parametricInfo, customizeScope, madeWithSettings } from "./parametric.js";
+import { openCustomizeDialog, parametricInfo, customizeScope, madeWithSettings, colourPartners } from "./parametric.js";
 // STL id -> its source and part scope, for "Customize <part>" on the model page.
 const CUSTOMIZE_SCOPES = new Map();
 import { swatchHtml } from "./filament.js";
@@ -1064,11 +1064,15 @@ async function modelPage(id) {
   // The ticked parts, the highlighted one first.
   const ticked = () => (current && onPlate.has(current.id) ? [current] : []).concat(stls.filter((x) => onPlate.has(x.id) && x.id !== current?.id));
   // What Slice prints: the ticked parts, or the highlighted part when none is ticked.
+  // A two-colour part's partners (Price tag + Price text): shown with it and
+  // sliced with it when nothing is ticked.
+  const partnersOf = (f) => (f && CUSTOMIZE_SCOPES.get(f.id)?.partners) || [];
   const toSlice = () => (onPlate.size ? ticked() : current ? [current] : []);
+  const sliceSet = () => (onPlate.size ? ticked() : current ? [current, ...partnersOf(current)] : []);
   function sliceRowHtml(f) {
     const printers = slicerPrinters();
     if (!printers.length) return "";
-    const sel = toSlice();
+    const sel = sliceSet();
     const main = sel[0] || f;
     const others = sel.slice(1);
     // One part with a project 3MF slices that 3MF (the author's settings);
@@ -1136,9 +1140,11 @@ async function modelPage(id) {
       if (!scadInfo.has(source.id)) scadInfo.set(source.id, parametricInfo(source.id, true));
       const info = await scadInfo.get(source.id);
       const scope = customizeScope(source, info, f.name);
-      CUSTOMIZE_SCOPES.set(f.id, { source, scope, made: madeWithSettings(info, scope) });
+      const partners = colourPartners(source, info, scope, stls);
+      CUSTOMIZE_SCOPES.set(f.id, { source, scope, made: madeWithSettings(info, scope), partners });
     } catch { return; }
     if (current !== f) return;
+    if (partnersOf(f).length) { preview(); paintSliceRow(); }
     const slot = actions.querySelector("[data-customize-slot]");
     if (slot) slot.innerHTML = customizeBtnHtml(f);
     paintMadeWith(f);
@@ -1187,7 +1193,7 @@ async function modelPage(id) {
   // The preview: the highlighted part (ticks only pick what Slice prints).
   let previewKey = "";
   async function preview() {
-    const sel = [current];
+    const sel = [current, ...partnersOf(current)];
     const key = sel.map((x) => x.id).join(",");
     if (key === previewKey) return;
     previewKey = key;
