@@ -584,6 +584,7 @@ function pickFile(tile) {
   const detail = box.querySelector(".fpick-detail");
   detail.innerHTML = picker.detail(f);
   hydrateToolpathThumbs(detail);
+  box.dispatchEvent(new CustomEvent("fpick", { bubbles: true }));
 }
 
 view.addEventListener("click", (e) => {
@@ -1051,12 +1052,21 @@ async function modelPage(id) {
     const sel = ticked();
     const main = sel[0] || f;
     const others = sel.slice(1);
-    if (!others.length && links[main.id]?.projects?.length) return "";
+    // One part with a project 3MF slices that 3MF (the author's settings);
+    // the one picked under "Editable source", else the same-named one.
+    let target = main;
+    if (!others.length && links[main.id]?.projects?.length) {
+      const mine = links[main.id].projects.map((pid) => projects.find((p) => p.id === pid)).filter(Boolean);
+      const stem = stlStem(main.name).toLowerCase();
+      target = mine.find((p) => p.id === PICKED.get(`src:${m.id}:${main.id}`))
+        || mine.find((p) => p.name.replace(/\.3mf$/i, "").toLowerCase() === stem) || mine[0] || main;
+    }
     const label = others.length ? `Slice ${sel.length} parts together` : `Slice ${partName(main)}`;
-    const tip = others.length ? `Put ${sel.map(partName).join(" + ")} on the plate together, in place, and pick a colour for each` : `Slice ${main.name}`;
+    const tip = others.length ? `Put ${sel.map(partName).join(" + ")} on the plate together, in place, and pick a colour for each`
+      : `Slice ${target.name}`;
     const pid = pickedPrinter();
     return `<span class="slice-group">
-        <button class="small" data-slice="${main.id}" data-with="${others.map((x) => x.id).join(",")}" data-alone="${others.length ? "" : "1"}" data-printer="${pid}" title="${esc(tip)}">${esc(label)}</button>
+        <button class="small" data-slice="${target.id}" data-with="${others.map((x) => x.id).join(",")}" data-alone="${others.length ? "" : "1"}" data-printer="${pid}" title="${esc(tip)}">${esc(label)}</button>
         ${printers.length > 1 ? `<select class="slice-printer" data-slice-printer aria-label="Printer to slice for">${printers.map((p) =>
           `<option value="${esc(p.id)}"${p.id === pid ? " selected" : ""}>for ${esc(p.name)}</option>`).join("")}</select>` : `<span class="muted">for ${esc(printers[0].name)}</span>`}
       </span>${others.length && onPlate.has(f.id) ? `<button class="small ghost" data-slice="${f.id}" data-alone="1" data-printer="${pid}" title="Slice only ${esc(f.name)}">Only ${esc(partName(f))}</button>` : ""}`;
@@ -1086,6 +1096,8 @@ async function modelPage(id) {
     const el = actions.querySelector("[data-selected-info]");
     if (el && current) el.innerHTML = selectedInfoHtml(current);
   }
+  // Picking another source 3MF changes what the Slice button above slices.
+  sources.addEventListener("fpick", () => paintSliceRow());
   function paintSliceRow() {
     const row = actions.querySelector("[data-slice-row]");
     if (row && current) row.innerHTML = sliceRowHtml(current);
