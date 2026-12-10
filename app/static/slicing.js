@@ -293,12 +293,10 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
           <div data-temps></div>
           <div data-process-panel></div>
           <div data-copies></div>
-          <label class="field" title="The printer stops before printing each of these layers (layer numbers as OrcaSlicer's preview and the printer's screen show them, counting from 1), so you can swap filament or drop in magnets or nuts. Resume on the printer. P1S uses M400 U1, U1 uses its pause (M600).">
-            <span>Pause at layers</span><input type="text" data-pauses inputmode="numeric" placeholder="e.g. 12, 30" autocomplete="off"></label>
+          <div class="field-pair"><label class="field" title="The printer stops before printing each of these layers (layer numbers as OrcaSlicer's preview and the printer's screen show them, counting from 1), so you can swap filament or drop in magnets or nuts. Resume on the printer. P1S uses M400 U1, U1 uses its pause (M600).">
+            <span>Pauses</span><input type="text" data-pauses inputmode="numeric" placeholder="Pause at layers, e.g. 12, 30" aria-label="Pause at layers" autocomplete="off"></label>${plates}</div>
           <div data-scale></div>
-          <div data-prime></div>
-          <div data-orient></div>
-          ${plates}
+          <div class="slice-checks"><div data-prime></div><div data-orient></div></div>
         </section>
       </div>
     </div>
@@ -820,9 +818,10 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       : towerByHand() ? "Prime tower is set in the settings below, so that wins."
       : n === 1 ? "Only one toolhead is used, so this slice has no prime tower."
       : n > 1 ? `Uses ${n} toolheads, so the prime tower stays.` : "Painted colours: the prime tower stays.";
-    box.innerHTML = `<label class="check" title="With one filament there are no colour changes, so the prime tower (and the flushing it holds) only wastes filament and time.">
-      <input type="checkbox" data-skip-tower${skipTower ? " checked" : ""}> Skip prime tower when one filament</label>
-      ${note ? `<small class="hint prime-note">${esc(note)}</small>` : ""}`;
+    // One line: the note shows on hover (it used to take a line of its own).
+    const tip = `With one filament there are no colour changes, so the prime tower (and the flushing it holds) only wastes filament and time.${note ? ` ${note}` : ""}`;
+    box.innerHTML = `<label class="check" title="${esc(tip)}">
+      <input type="checkbox" data-skip-tower${skipTower ? " checked" : ""}> Skip prime tower when one filament</label>`;
     box.querySelector("[data-skip-tower]").onchange = (e) => {
       skipTower = e.target.checked;
       try { localStorage.setItem(TOWER_KEY, skipTower ? "1" : "0"); } catch { /* private mode */ }
@@ -838,10 +837,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const box = $("[data-orient]");
     if (!box) return;
     if (!isStl && !extraList().length) { box.innerHTML = ""; return; }
-    box.innerHTML = `<label class="check" title="Turns each STL so it prints with the least overhang (the way it lies in the file isn't always the way to print it). A print orientation saved on the model page always wins.">
-      <input type="checkbox" data-auto-orient${objs.auto ? " checked" : ""}> Auto-orient STLs</label>
-      <small class="hint prime-note">${objs.auto ? "Least overhang, unless the STL has a saved print orientation (model page)."
-        : "STLs print the way they lie in the file, or their saved print orientation."}</small>`;
+    box.innerHTML = `<label class="check" title="Turns each STL so it prints with the least overhang (the way it lies in the file isn't always the way to print it). A print orientation saved on the model page always wins. Off: STLs print the way they lie in the file, or their saved print orientation.">
+      <input type="checkbox" data-auto-orient${objs.auto ? " checked" : ""}> Auto-orient STLs</label>`;
     box.querySelector("[data-auto-orient]").onchange = (e) => {
       objs.auto = e.target.checked;
       try { localStorage.setItem(ORIENT_KEY, objs.auto ? "1" : "0"); } catch { /* private mode */ }
@@ -1129,10 +1126,12 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       const secs = Math.round((Date.now() - started) / 1000);
       if (job.state === "done" || job.state === "failed") running = null;
       if (job.state === "done") {
-        const warn = job.warnings?.length ? `<div class="notice warn"><ul>${job.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : "";
-        const paused = job.pauses?.length ? `<div class="usage">⏸ Pauses before layer ${job.pauses.map((p) => `${p.layer}${p.z != null ? ` (${p.z} mm)` : ""}`).join(", ")}</div>` : "";
+        // Kept short (filament, pauses and warnings share the result box) so the
+        // dialog still fits on one screen after slicing.
+        const warn = job.warnings?.length ? `<ul class="slice-warns">${job.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "";
+        const paused = job.pauses?.length ? `<span class="used">⏸ Pauses before layer ${job.pauses.map((p) => `${p.layer}${p.z != null ? ` (${p.z} mm)` : ""}`).join(", ")}</span>` : "";
         const used = (job.usage || []).map((g, i) => (g > 0 ? `<span class="used">${swatch(slotColour(i))} ${esc(slotTag(i))} ${g < 10 ? g.toFixed(1) : Math.round(g)} g</span>` : "")).join("");
-        progress.innerHTML = `<div class="notice success"><span class="notice-icon">✓</span><div class="notice-body"><strong>Done in ${secs} s!</strong> Saved ${job.outputs.map((p) => `<code>${esc(p.split("/").pop())}</code>`).join(", ")}.${used ? `<div class="usage">${used}</div>` : ""}${paused}</div></div>${warn}`;
+        progress.innerHTML = `<div class="notice success"><span class="notice-icon">✓</span><div class="notice-body"><strong>Done in ${secs} s!</strong> Saved ${job.outputs.map((p) => `<code>${esc(p.split("/").pop())}</code>`).join(", ")}.${used || paused ? `<div class="usage">${used}${paused}</div>` : ""}${warn}</div></div>`;
         go.textContent = "Done";
         $("[data-close]").textContent = "Close";
         dlg.addEventListener("close", () => onDone?.(job), { once: true });

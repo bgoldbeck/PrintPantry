@@ -1252,11 +1252,11 @@ button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
    screens) and a footer whose buttons are always in view. */
 .slice-dialog { width: min(1200px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; overflow: hidden; }
 .slice-dialog[open] { display: flex; flex-direction: column; }
-.slice-head { padding: 16px 22px 8px; border-bottom: 1px solid var(--line); }
+.slice-head { padding: 12px 22px 6px; border-bottom: 1px solid var(--line); }
 .slice-head h2 { margin: 0; font-size: 1.25rem; }
 .slice-head .sub { margin: 2px 0 0; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.slice-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 22px; }
-.slice-foot { flex: none; border-top: 1px solid var(--line); padding: 10px 22px 14px; background: var(--surface); display: grid; gap: 6px; }
+.slice-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 22px; }
+.slice-foot { flex: none; border-top: 1px solid var(--line); padding: 8px 22px 10px; background: var(--surface); display: grid; gap: 6px; }
 .slice-foot:has([data-warn]:empty):has([data-progress]:empty) { gap: 0; }
 .slice-foot .notice { margin: 0; }
 .slice-foot [data-progress] { max-height: 28vh; overflow: auto; }
@@ -1265,15 +1265,17 @@ button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
 .slice-cols > section { min-width: 0; }
 .slice-plate { display: grid; gap: 8px; align-content: start; }
 .slice-plate:empty { display: none; }
-.slice-settings .field { grid-template-columns: 96px 1fr; margin: 8px 0; }
+.slice-settings .field { grid-template-columns: 100px 1fr; margin: 5px 0; }
+.slice-settings .field > span { white-space: nowrap; }
+.slice-settings .field.temps > span { white-space: normal; }
 .slice-settings .field:first-child { margin-top: 0; }
 .field-pair { display: grid; grid-template-columns: 1.35fr 1fr; gap: 0 12px; }
 .field-pair .field { grid-template-columns: auto 1fr; }
-.field-pair .field:first-child { grid-template-columns: 96px 1fr; }
+.field-pair .field:first-child { grid-template-columns: 100px 1fr; }
 .slice-dialog .field select { padding: 6px 10px; }
 .slice-dialog .proc-groups { grid-template-columns: 1fr; max-height: 340px; }
 @media (min-width: 900px) {
-  .slice-cols { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .slice-cols { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
   .slice-cols:has(> .slice-plate:empty) { grid-template-columns: 1fr; }
 }
 
@@ -1319,7 +1321,7 @@ button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
 .together { font-size: .9rem; }
 .together summary { cursor: pointer; color: var(--ink-2); }
 .together[open] { flex-basis: 100%; display: grid; gap: 2px; }
-.slice-dialog .obj-preview { height: clamp(190px, 30vh, 400px); }
+.slice-dialog .obj-preview { height: clamp(170px, 26vh, 360px); }
 .brush { display: grid; gap: 6px; }
 .brush > small { color: var(--ink-2); }
 .head-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; }
@@ -1442,7 +1444,9 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .together .check.main { font-weight: 600; }
 .together input.qty { width: 3.6em; padding: 2px 4px; margin-left: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); }
 .together details.others { margin: 4px 0 0 4px; } .together details.others summary { font-size: .85rem; color: var(--ink-2); cursor: pointer; }
-.slice-dialog [data-prime] .check { margin: 8px 0 0; font-weight: 500; }
+.slice-dialog .slice-checks { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 6px 0 0; }
+.slice-dialog .slice-checks:has(> div:empty + div:empty) { display: none; }
+.slice-dialog .slice-checks .check { margin: 0; font-weight: 500; }
 .slice-dialog .prime-note { margin: 2px 0 8px 30px; }
 
 /* Print orientation buttons over the 3D view (model page) */
@@ -1457,8 +1461,10 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .viewer .orient-bar .orient-note:empty { display: none; }
 .slice-dialog .copies.scale { gap: 6px 10px; }
 .slice-dialog .copies.scale .scale-ax { display: inline-flex; gap: 4px; align-items: center; font-weight: 500; white-space: nowrap; }
-.slice-dialog .copies.scale input[type="number"] { width: 4.2em; }
-.slice-dialog .scale-note { display: block; margin-top: 4px; }
+.slice-dialog .copies.scale input[type="number"] { width: 3.9em; padding: 5px 6px; }
+
+.slice-dialog .copies.scale button { padding: 5px 10px; white-space: nowrap; }
+.slice-dialog .scale-note { display: block; margin: 2px 0 0; }
 .slice-dialog [data-scale-warn] .notice { margin: 6px 0 0; }
 .slice-dialog .copies.scale [data-scale-lock][aria-pressed="true"] { border-color: var(--accent, currentColor); }
 
@@ -1548,3 +1554,25 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .made-with-group dd.changed { font-weight: 600; color: var(--accent, #e07b4a); }
 .made-with p { margin: 4px 0 0; font-size: 0.88em; }
 .made-with-edit { margin-top: 6px; }
+
+/* Slice dialog footer: the slice result stays compact so the dialog fits one screen */
+.slice-foot .notice { padding: 8px 14px; }
+.slice-foot .notice.success { padding: 8px 14px; gap: 10px; }
+.slice-foot .notice.success .notice-icon { width: 22px; height: 22px; font-size: .85rem; }
+.slice-foot .notice.success .notice-body { font-size: .9rem; line-height: 1.35; }
+.slice-foot .notice .usage { margin-top: 2px; font-size: .85rem; }
+.slice-foot .notice ul { margin: 0; }
+.slice-dialog [data-process-panel] > .field small.hint { margin-top: 2px; }
+.slice-body > [data-toomany] .notice { padding: 6px 12px; margin: 0 0 8px; }
+.slice-dialog .obj-row { padding-top: 2px; padding-bottom: 2px; }
+.slice-dialog .obj-row .sw { width: 26px; height: 26px; }
+.slice-dialog .head-card { padding: 4px 8px; }
+.slice-dialog .head-card .chip { width: 26px; height: 26px; }
+.slice-foot .slice-warns { margin: 4px 0 0; padding-left: 18px; color: var(--ink); font-size: .85rem; }
+.slice-foot .slice-warns li::marker { content: "⚠ "; color: #c98a00; }
+.slice-foot .notice .usage { gap: 4px 14px; }
+/* Piece rows on one line (name, then size) so a 5-piece plate still fits */
+.slice-dialog .obj-name small { display: inline; margin-left: 8px; }
+.slice-settings .field-pair > .field:only-child { grid-column: 1 / -1; }
+.slice-dialog .temp-grid .head { font-size: .72rem; line-height: 1.05; }
+.slice-dialog .head-cards { grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); }

@@ -82,7 +82,7 @@ export function createProcessPanel(box, ctx) {
 
   function summary() {
     const keys = changedKeys();
-    if (!keys.length) return `<small class="hint">${state.open ? "" : "No changes. Edit to change walls, infill, speeds, supports and more, like in OrcaSlicer."}</small>`;
+    if (!keys.length) return `<small class="hint">${state.open ? "" : "No changes. Edit for walls, infill, speeds, supports and more."}</small>`;
     const list = keys.slice(0, 6).map((k) => `${esc(label(k))} <b>${esc(valueText(k))}</b>`).join(" · ");
     return `<small class="hint proc-summary">${keys.length} changed: ${list}${keys.length > 6 ? ` · and ${keys.length - 6} more` : ""}</small>`;
   }
