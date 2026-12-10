@@ -1513,16 +1513,14 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 }
 .fpick-detail .file { border-top: 0; padding: 0; }
 
-/* Parts tiles: tick box to slice several parts together (see sliceRowHtml in app.js). */
-.part-btn .part-tick { flex: none; width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--ink-2);
-  display: inline-grid; place-items: center; cursor: pointer; }
-.part-btn .part-tick:hover { border-color: var(--accent, #e8873a); }
-.part-btn.on-plate .part-tick { background: var(--accent, #e8873a); border-color: var(--accent, #e8873a); }
-.part-btn.on-plate .part-tick::after { content: "✓"; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
-.part-btn.on-plate:not([aria-pressed="true"]) {
-  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
-}
+/* Parts: a tick box beside each card picks what Slice prints; clicking the card
+   only highlights and previews it (see toggleOnPlate in app.js). */
+.part-item { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.part-item[hidden] { display: none; }
+.part-item > .part-btn { flex: 1; min-width: 0; }
+.part-check { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; cursor: pointer; }
+.part-check:hover { background: var(--surface-2); }
+.part-check input { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: var(--accent, #e8873a); }
 .part-btn .part-name { flex: 1; }
 .slice-row { display: contents; }
 .viewer .parts-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; background: var(--surface); padding: 4px 10px; border-radius: 10px;
