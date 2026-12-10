@@ -584,6 +584,7 @@ function pickFile(tile) {
   const detail = box.querySelector(".fpick-detail");
   detail.innerHTML = picker.detail(f);
   hydrateToolpathThumbs(detail);
+  box.dispatchEvent(new CustomEvent("fpick", { bubbles: true }));
 }
 
 view.addEventListener("click", (e) => {
@@ -663,16 +664,18 @@ async function modelPage(id) {
     const hasProj = (links[f.id]?.projects?.length || 0) > 0;
     const hasOrient = !!orients[f.id];
     const tip = `${dir ? `${dir}/` : ""}${f.name} · ${fmtSize(f.size)}${hasProj ? " · Has project 3MF" : ""}${hasOrient ? " · Saved orientation" : ""}`;
-    return `<button type="button" class="part-btn" data-part="${f.id}" data-dir="${esc(dir)}" aria-pressed="${f.id === selectedId}" title="${esc(tip)}">
-      <span class="part-tick" data-tick role="checkbox" aria-checked="false" aria-label="Add ${esc(stlStem(f.name))} to the plate"
-        title="Tick to print this part too, together with the other ticked parts (or Ctrl+click the tile)"></span>
+    return `<div class="part-item">
+      <label class="part-check" title="Tick to slice this part (tick several to print them together). Ctrl+click a card ticks it too.">
+        <input type="checkbox" data-tick="${f.id}" aria-label="Slice ${esc(stlStem(f.name))}">
+      </label>
+      <button type="button" class="part-btn" data-part="${f.id}" data-dir="${esc(dir)}" aria-pressed="${f.id === selectedId}" title="${esc(tip)}">
       <span class="part-name">${esc(stlStem(f.name))}</span>
       <span class="part-meta">
         <span class="part-orient" title="Saved print orientation"${hasOrient ? "" : " hidden"}></span>
         ${hasProj ? `<span class="part-tag" title="Has editable project 3MF">3MF</span>` : ""}
         <span class="part-size">${fmtSize(f.size)}</span>
       </span>
-    </button>`;
+    </button></div>`;
   };
 
   const partsHtml = stls.length > 1 ? `
@@ -1045,39 +1048,44 @@ async function modelPage(id) {
   };
   // The ticked parts, the highlighted one first.
   const ticked = () => (current && onPlate.has(current.id) ? [current] : []).concat(stls.filter((x) => onPlate.has(x.id) && x.id !== current?.id));
+  // What Slice prints: the ticked parts, or the highlighted part when none is ticked.
+  const toSlice = () => (onPlate.size ? ticked() : current ? [current] : []);
   function sliceRowHtml(f) {
     const printers = slicerPrinters();
     if (!printers.length) return "";
-    const sel = ticked();
+    const sel = toSlice();
     const main = sel[0] || f;
     const others = sel.slice(1);
-    if (!others.length && links[main.id]?.projects?.length) return "";
-    const label = others.length ? `Slice ${sel.length} parts together` : `Slice ${partName(main)}`;
-    const tip = others.length ? `Put ${sel.map(partName).join(" + ")} on the plate together, in place, and pick a colour for each` : `Slice ${main.name}`;
+    // One part with a project 3MF slices that 3MF (the author's settings);
+    // the one picked under "Editable source", else the same-named one.
+    let target = main;
+    if (!others.length && links[main.id]?.projects?.length) {
+      const mine = links[main.id].projects.map((pid) => projects.find((p) => p.id === pid)).filter(Boolean);
+      const stem = stlStem(main.name).toLowerCase();
+      target = mine.find((p) => p.id === PICKED.get(`src:${m.id}:${main.id}`))
+        || mine.find((p) => p.name.replace(/\.3mf$/i, "").toLowerCase() === stem) || mine[0] || main;
+    }
+    const label = others.length ? (sel.length <= 3 ? `Slice ${sel.map(partName).join(" + ")}` : `Slice ${sel.length} ticked parts`) : `Slice ${partName(main)}`;
+    const tip = others.length ? `Put ${sel.map(partName).join(" + ")} on the plate together, in place, and pick a colour for each`
+      : `Slice ${target.name}`;
     const pid = pickedPrinter();
     return `<span class="slice-group">
-        <button class="small" data-slice="${main.id}" data-with="${others.map((x) => x.id).join(",")}" data-alone="${others.length ? "" : "1"}" data-printer="${pid}" title="${esc(tip)}">${esc(label)}</button>
+        <button class="small" data-slice="${target.id}" data-with="${others.map((x) => x.id).join(",")}" data-alone="${others.length ? "" : "1"}" data-printer="${pid}" title="${esc(tip)}">${esc(label)}</button>
         ${printers.length > 1 ? `<select class="slice-printer" data-slice-printer aria-label="Printer to slice for">${printers.map((p) =>
           `<option value="${esc(p.id)}"${p.id === pid ? " selected" : ""}>for ${esc(p.name)}</option>`).join("")}</select>` : `<span class="muted">for ${esc(printers[0].name)}</span>`}
-      </span>${others.length && onPlate.has(f.id) ? `<button class="small ghost" data-slice="${f.id}" data-alone="1" data-printer="${pid}" title="Slice only ${esc(f.name)}">Only ${esc(partName(f))}</button>` : ""}`;
+      </span>`;
   }
   function paintTicks() {
     partsEl?.querySelectorAll("[data-part]").forEach((btn) => {
       const on = onPlate.has(btn.dataset.part);
       btn.classList.toggle("on-plate", on);
       btn.setAttribute("aria-pressed", String(btn.dataset.part === current?.id));
-      btn.querySelector("[data-tick]")?.setAttribute("aria-checked", String(on));
+      const box = btn.parentElement.querySelector("[data-tick]");
+      if (box) box.checked = on;
     });
   }
   // What the action card acts on: the ticked parts, said in words.
   function selectedInfoHtml(f) {
-    const sel = ticked();
-    if (sel.length > 1) {
-      const size = sel.reduce((t, x) => t + (x.size || 0), 0);
-      return `<span class="stl-selected-label">${sel.length} parts selected</span>
-        <strong class="stl-selected-name" title="${esc(sel.map((x) => x.name).join("\n"))}">${esc(sel.map(partName).join(" + "))}</strong>
-        <span class="stl-selected-size">${fmtSize(size)}</span>`;
-    }
     return `<span class="stl-selected-label">${stls.length > 1 ? "Selected" : "STL"}</span>
       <strong class="stl-selected-name" title="${esc(f.name)}">${esc(f.name)}</strong>
       <span class="stl-selected-size">${fmtSize(f.size)}</span>`;
@@ -1086,6 +1094,8 @@ async function modelPage(id) {
     const el = actions.querySelector("[data-selected-info]");
     if (el && current) el.innerHTML = selectedInfoHtml(current);
   }
+  // Picking another source 3MF changes what the Slice button above slices.
+  sources.addEventListener("fpick", () => paintSliceRow());
   function paintSliceRow() {
     const row = actions.querySelector("[data-slice-row]");
     if (row && current) row.innerHTML = sliceRowHtml(current);
@@ -1096,10 +1106,10 @@ async function modelPage(id) {
     try { localStorage.setItem(PRINTER_KEY, sel.value); } catch { /* private mode */ }
     actions.querySelectorAll("[data-slice]").forEach((b) => (b.dataset.printer = sel.value));
   });
-  // The preview: every ticked part in place, or the highlighted one alone.
+  // The preview: the highlighted part (ticks only pick what Slice prints).
   let previewKey = "";
   async function preview() {
-    const sel = ticked().length ? ticked() : [current];
+    const sel = [current];
     const key = sel.map((x) => x.id).join(",");
     if (key === previewKey) return;
     previewKey = key;
@@ -1145,27 +1155,16 @@ async function modelPage(id) {
     el.hidden = names.length < 2;
     el.innerHTML = names.length < 2 ? "" : names.map((x, i) => `<span class="legend-item"><i style="background:${esc(i ? colours[i - 1] : cat?.color || "#e9a23b")}"></i>${esc(x)}</span>`).join("");
   }
-  function toggleOnPlate(id) {
-    // The tick box adds a part to (or takes it off) the plate. The plate is
-    // never empty, and the highlighted part is always one of the ticked ones.
-    if (!onPlate.has(id)) onPlate.add(id);
-    else if (onPlate.size > 1) onPlate.delete(id);
-    else return; // the last ticked part stays: there must be something to print
-    if (current && !onPlate.has(current.id)) {
-      const next = stls.find((x) => onPlate.has(x.id));
-      if (next) { show(next, true); return; }
-    }
+  function toggleOnPlate(id, on = !onPlate.has(id)) {
+    // Ticks pick what Slice prints. They never move the highlight or the preview.
+    if (on) onPlate.add(id); else onPlate.delete(id);
     paintTicks();
-    paintSelected();
     paintSliceRow();
-    preview();
   }
   async function show(f, keepTicks = false) {
-    // Clicking a tile selects that part alone (its box ticked, the others
-    // unticked). The tick boxes (or Ctrl/Shift+click) add more parts.
+    // Clicking a card highlights it and previews it. Ticks stay as they are:
+    // only the tick boxes (or Ctrl+click on a card) change them.
     current = f;
-    if (!keepTicks) onPlate = new Set([f.id]);
-    onPlate.add(f.id);
     const sliceHtml = `<span class="slice-row" data-slice-row>${sliceRowHtml(f)}</span>`;
     // Made from a parametric source: changing text / sizes is the first thing you want.
     paintTicks();
@@ -1201,8 +1200,9 @@ async function modelPage(id) {
   if (partsEl) {
     const fileById = new Map(stls.map((f) => [f.id, f]));
     partsEl.addEventListener("click", (e) => {
+      if (e.target.closest(".part-check")) return; // the tick box: see "change" below
       const partBtn = e.target.closest("[data-part]");
-      if (partBtn && (e.target.closest("[data-tick]") || e.ctrlKey || e.metaKey || e.shiftKey)) {
+      if (partBtn && (e.ctrlKey || e.metaKey)) {
         toggleOnPlate(partBtn.dataset.part);
         return;
       }
@@ -1222,6 +1222,11 @@ async function modelPage(id) {
       }
     });
 
+    partsEl.addEventListener("change", (e) => {
+      const box = e.target.closest("[data-tick]");
+      if (box) toggleOnPlate(box.dataset.tick, box.checked);
+    });
+
     const filterInput = document.getElementById("parts-filter");
     const countEl = document.getElementById("parts-count");
     const emptyEl = document.getElementById("parts-empty");
@@ -1232,12 +1237,12 @@ async function modelPage(id) {
         let shown = 0;
         partsEl.querySelectorAll("[data-part]").forEach((btn) => {
           const match = matchesPartQuery(fileById.get(btn.dataset.part), btn.dataset.dir, q);
-          btn.hidden = !match;
+          btn.parentElement.hidden = !match;
           if (match) shown++;
         });
         partsEl.querySelectorAll(".part-group").forEach((grp) => {
           const all = grp.querySelectorAll("[data-part]");
-          const visible = [...all].filter((b) => !b.hidden).length;
+          const visible = [...all].filter((b) => !b.parentElement.hidden).length;
           grp.hidden = visible === 0;
           const cnt = grp.querySelector(".part-group-count");
           if (cnt) cnt.textContent = hasQ ? `${visible}/${all.length}` : String(all.length);
