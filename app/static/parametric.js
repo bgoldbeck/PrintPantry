@@ -24,6 +24,17 @@ export function humanize(name) {
 }
 
 const fontName = (v) => String(v || "").split(/[\\/]/).pop();
+// Bold, simple fonts that print cleanly on small signs (shown first, by name).
+const MARKET_FONTS = {
+  "BebasNeue-Regular.ttf": "Bebas Neue (tall caps)",
+  "AlfaSlabOne-Regular.ttf": "Alfa Slab One (chunky slab)",
+  "Fredoka-SemiBold.ttf": "Fredoka SemiBold (rounded)",
+  "Ultra-Regular.ttf": "Ultra (heavy serif)",
+  "Chewy-Regular.ttf": "Chewy (playful)",
+  "Pacifico-Regular.ttf": "Pacifico (script)",
+  "Lobster-Regular.ttf": "Lobster (script)",
+  "LeckerliOne-Regular.ttf": "Leckerli One (script)",
+};
 const toolName = (kind) => (kind === "scad" ? "OpenSCAD" : "FreeCAD");
 const decimals = (n) => (String(n).split(".")[1] || "").length;
 
@@ -59,8 +70,12 @@ function inputHtml(p, value, fonts) {
   if (p.type === "font") {
     const current = fontName(value);
     const list = [...new Set([current, ...(fonts || [])])].filter(Boolean);
-    return `<select id="${id}" data-p="${esc(p.name)}" data-font>${list.map((f) =>
-      `<option value="${esc(f)}"${f === current ? " selected" : ""}>${esc(f)}${f === current && !(fonts || []).includes(f) ? " (not on the NAS yet)" : ""}</option>`).join("")}</select>`;
+    const opt = (f) => `<option value="${esc(f)}"${f === current ? " selected" : ""}>${esc(MARKET_FONTS[f] || f)}${f === current && !(fonts || []).includes(f) ? " (not on the NAS yet)" : ""}</option>`;
+    const market = Object.keys(MARKET_FONTS).filter((f) => list.includes(f));
+    const rest = list.filter((f) => !MARKET_FONTS[f]);
+    if (!market.length) return `<select id="${id}" data-p="${esc(p.name)}" data-font>${rest.map(opt).join("")}</select>`;
+    return `<select id="${id}" data-p="${esc(p.name)}" data-font><optgroup label="Market sign fonts">${market.map(opt).join("")}</optgroup>
+      <optgroup label="Other fonts">${rest.map(opt).join("")}</optgroup></select>`;
   }
   if (p.type === "vector") {
     return `<input type="text" id="${id}" data-p="${esc(p.name)}" data-vector value="${esc(value.join(", "))}">`;
