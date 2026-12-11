@@ -21,6 +21,7 @@ under the same model.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -47,6 +48,7 @@ import pauses as PZ
 import presets as P
 import project
 import render as R
+import skin as S
 
 log = logging.getLogger("slicer")
 
@@ -331,12 +333,14 @@ def scale_tag(scale) -> str:
     return f" {pct[0]}%" if len(set(pct)) == 1 else f" {'x'.join(pct)}%"
 
 
-def output_name(src: Path, printer: Printer, plate: int | None, copies: int = 1, scale=None) -> str:
+def output_name(src: Path, printer: Printer, plate: int | None, copies: int = 1, scale=None, skin_id: str = "") -> str:
     stem = src.name[: -len(".3mf")] if src.name.lower().endswith(".3mf") else src.stem
     stem = PRINTER_TAG.sub("", stem) or stem
     stem += scale_tag(scale)
     if copies > 1:
         stem += f" x{copies}"
+    if skin_id:
+        stem += f" Custom Skin {skin_id}"
     if printer.output == "gcode.3mf":
         return f"{stem}_{printer.tag}.gcode.3mf"
     if plate:
@@ -370,6 +374,8 @@ class Job:
     temps: list = field(default_factory=list)  # per filament slot: {nozzle, nozzle_first, bed, bed_first} (°C)
     pause_layers: list = field(default_factory=list)  # pause before these layers (1-based, see pauses.py)
     pauses: list = field(default_factory=list)  # pauses added: [{layer, z}]
+    custom_skin: S.Skin | None = field(default=None, repr=False)
+    skin_id: str = ""
     calib: dict = field(default_factory=dict)  # set for calibration prints (kind, test, toolhead, base, blocks)
     render: dict = field(default_factory=dict)  # set for parametric renders (see render.py)
     state: str = "queued"  # queued | running | done | failed
@@ -389,6 +395,7 @@ class Job:
 
     def to_json(self) -> dict:
         d = dict(self.__dict__)
+        d.pop("custom_skin", None)
         d["log"] = self.log[-4000:]
         return d
 
@@ -558,6 +565,16 @@ def submit(body: dict) -> Job:
         pause_layers = PZ.clean_layers(body.get("pause_layers"))
     except PZ.PauseError as exc:
         raise BadRequest(str(exc)) from None
+    try:
+        skin = S.parse(body.get("custom_skin"))
+    except S.SkinError as exc:
+        raise BadRequest(f"Custom Skin: {exc}") from None
+    skin_id = ""
+    if skin is not None:
+        if src.suffix.lower() != ".stl" or extra:
+            raise BadRequest("Custom Skin requires a single STL file")
+        descriptor = f"{skin.width}x{skin.height}:{skin.depth:.6f}:".encode("ascii")
+        skin_id = hashlib.blake2s(descriptor + skin.pixels, digest_size=4).hexdigest()
     job = Job(
         id=uuid.uuid4().hex[:12], path=path, printer=printer.id, mode=mode,
         machine=str(body.get("machine", "")), process=str(body.get("process", "")),
@@ -569,6 +586,7 @@ def submit(body: dict) -> Job:
         orient=clean_orient(body.get("orient")), auto_orient=bool(body.get("auto_orient")),
         temps=clean_temps(body.get("temps")), scale=scale,
         pause_layers=pause_layers,
+        custom_skin=skin, skin_id=skin_id,
     )
     if job.by_object:
         job.keep_positions = False  # each STL its own object, printed whole one after another
@@ -714,6 +732,7 @@ def worker():
             log.exception("job %s failed", job.id)
             job.state = "failed"
             job.message = str(exc) or exc.__class__.__name__
+        job.custom_skin = None
         job.finished = time.time()
 
 
@@ -885,7 +904,7 @@ def run_job(job: Job) -> None:
         if job.mode == "presets":
             args += build_settings(job, printer, work, info)
         # Several STLs, or one with several bodies, become a 3MF with a filament per piece.
-        combine = info.kind == "stl" and (bool(job.extra_paths or job.assign) or job.copies > 1)
+        combine = info.kind == "stl" and (bool(job.extra_paths or job.assign or job.custom_skin) or job.copies > 1)
         if rebuild:
             args[args.index("--slice") + 1] = "0"  # only the chosen plate is in the rebuilt file
         if printer.output == "gcode.3mf":
@@ -948,11 +967,20 @@ def run_job(job: Job) -> None:
                     f"{i + 1}: " + ", ".join(f"{k}={v}" for k, v in t.items()) for i, t in enumerate(temps) if t) + "\n"
         elif combine:
             inp = work / "input.3mf"
+            skin = job.custom_skin
+
+            def texture_mesh(mesh):
+                return S.apply(mesh, skin, max_triangles=S.MAX_OUTPUT_TRIANGLES // job.copies)
+
             try:
                 placed = O.plate_3mf(stl_paths, job.assign, inp, job.keep_positions, copies=job.copies, bed=bed,
-                                     scale=job.scale)
+                                     scale=job.scale, mesh_transform=texture_mesh if skin else None)
             except O.ObjectsError as exc:
                 raise RuntimeError(str(exc)) from exc
+            except S.SkinError as exc:
+                raise RuntimeError(f"Custom Skin: {exc}") from exc
+            if skin:
+                job.log += f"Custom Skin {job.skin_id}: {skin.width} × {skin.height} pixels, {skin.depth:g} mm relief\n"
         elif job.scale:
             OR.write_stl(O.scaled(O.read_stl(stl_paths[0]), job.scale), inp)
         else:
@@ -1204,18 +1232,19 @@ def publish(job: Job, printer: Printer, src: Path, out: Path) -> list[str]:
     if printer.output == "gcode.3mf":
         f = out / "result.gcode.3mf"
         if f.is_file():
-            produced.append((f, output_name(src, printer, None, job.copies, job.scale)))
+            produced.append((f, output_name(src, printer, None, job.copies, job.scale, job.skin_id)))
     else:
         plates = sorted(out.glob("plate_*.gcode"), key=lambda p: int(re.sub(r"\D", "", p.stem) or 0))
         for f in plates:
             n = int(re.sub(r"\D", "", f.stem) or 1)
-            produced.append((f, output_name(src, printer, n if len(plates) > 1 or job.plate else None, job.copies, job.scale)))
+            plate = n if len(plates) > 1 or job.plate else None
+            produced.append((f, output_name(src, printer, plate, job.copies, job.scale, job.skin_id)))
     written = []
     if produced and printer.output == "gcode" and not job.plate:
         # A full re-slice replaces every earlier output for this source, so a
         # model that went from 3 plates to 2 doesn't keep a stale plate 3 (and
         # a single-plate result doesn't sit next to old per-plate files).
-        single = output_name(src, printer, None, job.copies, job.scale)
+        single = output_name(src, printer, None, job.copies, job.scale, job.skin_id)
         stem = single[: -len(".gcode")]
         fresh = {name for _, name in produced}
         for old in dest_dir.iterdir():
@@ -1310,10 +1339,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and url.path == "/calibration/flow":
                 return self._send(202, submit_flow(self._body()).to_json())
             if method == "POST" and url.path == "/jobs":
-                length = int(self.headers.get("Content-Length") or 0)
-                if length > 64 * 1024:
-                    raise BadRequest("Request too large")
-                body = json.loads(self.rfile.read(length) or b"{}")
+                body = self._body(max_bytes=192 * 1024)  # a 256² grayscale image encodes to about 86 KiB
                 return self._send(202, submit(body).to_json())
             return self._send(404, {"detail": "Not found"})
         except BadRequest as exc:
@@ -1322,9 +1348,9 @@ class Handler(BaseHTTPRequestHandler):
             log.exception("request failed")
             return self._send(400, {"detail": str(exc)})
 
-    def _body(self) -> dict:
+    def _body(self, max_bytes=64 * 1024) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
-        if length > 64 * 1024:
+        if not 0 <= length <= max_bytes:
             raise BadRequest("Request too large")
         body = json.loads(self.rfile.read(length) or b"{}")
         if not isinstance(body, dict):

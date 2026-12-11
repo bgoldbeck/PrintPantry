@@ -397,6 +397,71 @@ def test_app_forwards_slice_jobs(app_client):
     assert c.get(f"/api/slicer/options?file_id={proj['id']}&printer=u1").status_code == 200
 
 
+def test_custom_skin_only_reaches_slicer_for_one_stl(app_client):
+    c, fake = app_client
+    image = {"width": 2, "height": 2, "pixels": "AP8A/w==", "depth": 0.4}
+    stl = _file(c, "stl")
+    request = {"file_id": stl["id"], "custom_skin": image}
+    assert c.post("/api/slicer/jobs", json=request).status_code == 200
+    assert fake.calls[-1][2]["json"]["custom_skin"] == image
+    count = len(fake.calls)
+    assert c.post("/api/slicer/jobs", json={**request, "extra_files": [stl["id"]]}).status_code == 400
+    project_file = _file(c, "project3mf")
+    assert c.post("/api/slicer/jobs", json={**request, "file_id": project_file["id"]}).status_code == 400
+    assert len(fake.calls) == count
+
+
+def test_custom_skin_job_rejects_bad_images_and_does_not_echo_pixels(svc, monkeypatch):
+    src = svc / "source.stl"
+    src.parent.mkdir(parents=True)
+    src.touch()
+    monkeypatch.setattr(service, "queue_job", lambda job: job)
+    request = {"path": src.name, "printer": "u1", "machine": "m", "process": "p", "filaments": ["f"]}
+    image = {"width": 2, "height": 2, "pixels": "AP8A/w==", "depth": 0.4}
+    with pytest.raises(service.BadRequest, match="Custom Skin"):
+        service.submit({**request, "custom_skin": {**image, "width": 257}})
+    job = service.submit({**request, "custom_skin": image})
+    assert job.custom_skin is not None
+    assert "custom_skin" not in job.to_json()
+
+
+def test_custom_skin_reaches_orca_as_relief_and_preserves_plain_slice(svc, tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    from xml.etree import ElementTree as ET
+
+    from scripts.make_demo_library import _box, write_stl
+
+    src = svc / "sample.stl"
+    write_stl(src, _box(0, 0, 0, 8, 8, 2))
+    original = src.read_bytes()
+    plain = svc / "sliced" / "sample_U1.gcode"
+    plain.parent.mkdir()
+    plain.write_text("regular slice")
+    monkeypatch.setattr(service, "WORK", tmp_path / "work")
+    monkeypatch.setattr(service, "queue_job", lambda job: job)
+
+    def slice_cli(job, args, work, out):
+        with zipfile.ZipFile(args[-1]) as zf:
+            mesh = ET.fromstring(zf.read("3D/3dmodel.model"))
+        heights = [float(v.get("z")) for v in mesh.findall(".//{*}vertex")]
+        assert min(heights) == 0
+        assert max(heights) == pytest.approx(3.4)  # 2 mm scaled to 3 mm, then 0.4 mm added
+        assert len(mesh.findall(".//{*}build/{*}item")) == 2
+        (out / "plate_1.gcode").write_text("textured slice")
+        return CompletedProcess(args, 0, "", ""), {}, False
+
+    monkeypatch.setattr(service, "run_with_retries", slice_cli)
+    job = service.submit({"path": src.name, "printer": "u1", "machine": "Snapmaker U1 (0.4 nozzle)",
+                          "process": "0.20 Standard @Snapmaker U1 (0.4 nozzle)",
+                          "filaments": ["Snapmaker PLA @U1"], "copies": 2, "scale": [1, 1, 1.5],
+                          "custom_skin": {"width": 2, "height": 2, "pixels": "/////w==", "depth": 0.4}})
+    service.run_job(job)
+    assert "Custom Skin" in job.outputs[0]
+    assert (svc / job.outputs[0]).read_text() == "textured slice"
+    assert plain.read_text() == "regular slice"
+    assert src.read_bytes() == original
+
+
 def test_app_refuses_unsliceable_files(app_client):
     c, _ = app_client
     sliced = _file(c, "sliced3mf")

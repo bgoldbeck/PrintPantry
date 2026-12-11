@@ -49,6 +49,7 @@ class SliceRequest(BaseModel):
     scale: list[float] = []
     # Pause the print before these layers (1-based), e.g. to swap colour or drop in magnets.
     pause_layers: list[int] = []
+    custom_skin: dict | None = None  # optional grayscale heightmap for an STL slice
 
 
 class ProcessPresetBody(BaseModel):
@@ -168,7 +169,9 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
     @router.post("/jobs")
     def start(req: SliceRequest):
         f = sliceable(req.file_id)
-        body = req.model_dump(exclude={"file_id", "extra_files", "author_profile"})
+        if req.custom_skin is not None and (f.kind != "stl" or req.extra_files):
+            raise HTTPException(400, "Custom Skin requires a single STL file")
+        body = req.model_dump(exclude={"file_id", "extra_files", "author_profile"}, exclude_none=True)
         body["path"] = f.relpath
         overrides = PS.normalise(req.overrides)
         if req.author_profile and req.mode == "presets" and f.kind == "project3mf":

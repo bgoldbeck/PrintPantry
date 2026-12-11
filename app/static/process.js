@@ -70,6 +70,75 @@ export function createProcessPanel(box, ctx) {
   box.className = "field proc-field";
   box.innerHTML = `<span>Settings</span><div class="proc"><small class="muted">Loading settings...</small></div>`;
   const root = box.querySelector(".proc");
+  // Per-dialog mesh treatment, deliberately separate from Orca preset overrides.
+  const skin = { image: null, name: "", depth: "0.4", error: "", busy: false, selection: 0 };
+
+  function skinEditor() {
+    if (!ctx.customSkinSupported) return `<div class="notice"><strong>Custom Skin</strong><p>Custom Skin requires a single STL; 3MF projects are unsupported.</p></div>`;
+    return `<div class="notice"><strong>Custom Skin · image relief</strong>
+      <p class="hint">Adds raised detail to the near-horizontal top surfaces of one STL part. Black or transparent is flat. White is full height. The image fits once across the part.</p>
+      <label class="proc-opt"><span class="proc-label">Pattern image (optional)</span><input type="file" data-skin-image accept="image/png,image/jpeg,image/webp"></label>
+      <button type="button" class="ghost" data-skin-wood>Use Wood Grain</button>
+      <small class="hint" role="status">${skin.busy ? "Reading image…" : skin.name ? esc(skin.name) : "PNG, JPEG or WebP, up to 10 MB"}</small>
+      ${skin.image || skin.busy || skin.error ? `<button type="button" class="ghost" data-skin-clear>Clear image</button>` : ""}
+      <label class="proc-opt"><span class="proc-label">Relief depth (mm)</span><input type="number" data-skin-depth min="0.1" max="0.6" step="0.05" value="${esc(skin.depth)}"></label>
+      ${skin.error ? `<div class="notice error" role="alert">${esc(skin.error)}</div>` : ""}
+      <small class="hint">For this slice only; images are not saved in process presets. Remove extra STL files before using Custom Skin.</small></div>`;
+  }
+
+  function woodGrain() {
+    // Long curved growth rings, gently warped around an off-centre knot.
+    const width = 128, height = 128;
+    let pixels = "";
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const u = x / (width - 1), v = y / (height - 1);
+        const dx = u - 0.64, dy = (v - 0.42) * 0.24;
+        const knot = Math.exp(-(dx * dx / 0.025 + dy * dy / 0.008));
+        const bend = 0.025 * Math.sin(v * 10) + 0.013 * Math.sin(v * 23 + u * 4);
+        const growth = Math.sqrt(dx * dx + dy * dy + 0.0003) + bend;
+        const rings = Math.sin(growth * 112 + 0.7 * Math.sin(growth * 29));
+        const fine = Math.sin(u * 290 + 3 * Math.sin(v * 11) + knot * 6);
+        const ridge = Math.pow((rings + 1) / 2, 3);
+        const value = Math.round(255 * Math.max(0, Math.min(1, 0.08 + 0.78 * ridge + 0.07 * (fine + 1) / 2 - 0.04 * knot)));
+        pixels += String.fromCharCode(value);
+      }
+    }
+    ++skin.selection; // A late upload decode must not overwrite this choice.
+    skin.image = { width, height, pixels: btoa(pixels) };
+    skin.name = "Wood Grain"; skin.busy = false; skin.error = "";
+    render();
+  }
+
+  async function readSkin(file) {
+    const selection = ++skin.selection;
+    skin.image = null; skin.name = ""; skin.error = ""; skin.busy = !!file; render();
+    if (!file) return;
+    let bitmap;
+    try {
+      if (!/^(image\/png|image\/jpeg|image\/webp)$/.test(file.type)) throw new Error("Choose a PNG, JPEG or WebP image.");
+      if (!file.size || file.size > 10 * 1024 * 1024) throw new Error("Choose an image no larger than 10 MB.");
+      bitmap = await createImageBitmap(file);
+      if (selection !== skin.selection) return;
+      const ratio = Math.min(1, 256 / Math.max(bitmap.width, bitmap.height));
+      const width = Math.max(2, Math.round(bitmap.width * ratio));
+      const height = Math.max(2, Math.round(bitmap.height * ratio));
+      const canvas = document.createElement("canvas");
+      canvas.width = width; canvas.height = height;
+      const drawing = canvas.getContext("2d", { willReadFrequently: true });
+      if (!drawing) throw new Error("Image decoding is unavailable in this browser.");
+      drawing.drawImage(bitmap, 0, 0, width, height);
+      const rgba = drawing.getImageData(0, 0, width, height).data;
+      let pixels = "";
+      for (let i = 0; i < rgba.length; i += 4) pixels += String.fromCharCode(Math.round((0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2]) * rgba[i + 3] / 255));
+      skin.image = { width, height, pixels: btoa(pixels) }; skin.name = file.name;
+    } catch (err) {
+      if (selection === skin.selection) skin.error = `Couldn't read Custom Skin: ${err.message || "Invalid image"}`;
+    } finally {
+      bitmap?.close();
+      if (selection === skin.selection) { skin.busy = false; render(); }
+    }
+  }
 
   const changedKeys = () => Object.keys(state.overrides);
   const label = (k) => state.cat?.byKey[k]?.label || k;
@@ -136,7 +205,8 @@ export function createProcessPanel(box, ctx) {
     const shownTabs = state.filter ? cat.tabs : [cat.tabs[state.tab]];
     const groups = shownTabs.flatMap((t) => t.groups.map((g) => {
       const opts = g.options.filter(visible);
-      return opts.length ? `<fieldset class="proc-group"><legend>${state.filter ? `${esc(t.name)} › ` : ""}${esc(g.name)}</legend>${opts.map(input).join("")}</fieldset>` : "";
+      const custom = g.name === "Fuzzy Skin" && (!state.filter || /custom|skin|image|relief|pattern/.test(state.filter.toLowerCase()));
+      return opts.length || custom ? `<fieldset class="proc-group"><legend>${state.filter ? `${esc(t.name)} › ` : ""}${esc(g.name)}</legend>${opts.map(input).join("")}${custom ? skinEditor() : ""}</fieldset>` : "";
     })).join("");
     return `<div class="proc-editor">
       <div class="proc-tabs">${tabs}</div>
@@ -169,6 +239,7 @@ export function createProcessPanel(box, ctx) {
         <button type="button" class="ghost" data-toggle aria-expanded="${state.open}">${state.open ? "Hide" : "Edit"}</button>
       </div>
       ${summary()}
+      ${skin.image ? `<small class="hint" data-skin-summary>Custom Skin: ${esc(skin.name)} · ${esc(skin.depth)} mm relief (this slice only)</small>` : ""}
       ${state.open ? editor() + actions() : ""}`;
     const g = root.querySelector(".proc-groups");
     if (g) g.scrollTop = scroll;
@@ -184,6 +255,8 @@ export function createProcessPanel(box, ctx) {
 
   root.addEventListener("change", (e) => {
     const t = e.target;
+    if (t.matches("[data-skin-image]")) { readSkin(t.files?.[0]); return; }
+    if (t.matches("[data-skin-depth]")) return;
     if (t.matches("[data-preset]")) return loadPreset(t.value);
     if (t.matches("[data-adv]")) { state.advanced = t.checked; return render(); }
     const k = t.dataset.k;
@@ -192,6 +265,11 @@ export function createProcessPanel(box, ctx) {
     render();
   });
   root.addEventListener("input", (e) => {
+    if (e.target.matches("[data-skin-depth]")) {
+      skin.depth = e.target.value;
+      const summary = root.querySelector("[data-skin-summary]");
+      if (summary) summary.textContent = `Custom Skin: ${skin.name} · ${skin.depth} mm relief (this slice only)`;
+    }
     if (e.target.matches("[data-filter]")) { state.filter = e.target.value.trim(); render(); }
   });
   root.addEventListener("keydown", (e) => {
@@ -201,6 +279,8 @@ export function createProcessPanel(box, ctx) {
   root.addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.matches("[data-skin-wood]")) return woodGrain();
+    if (b.matches("[data-skin-clear]")) { ++skin.selection; skin.image = null; skin.name = ""; skin.busy = false; skin.error = ""; return render(); }
     if (b.matches("[data-toggle]")) { state.open = !state.open; render(); }
     else if (b.matches("[data-tab]")) { state.tab = Number(b.dataset.tab); state.filter = ""; render(); }
     else if (b.matches("[data-reset]")) { delete state.overrides[b.dataset.reset]; render(); }
@@ -294,6 +374,14 @@ export function createProcessPanel(box, ctx) {
 
   const api_ = {
     refresh: refreshBase,
+    customSkin() {
+      if (skin.busy) throw new Error("Wait for the Custom Skin image to finish loading.");
+      if (skin.error) throw new Error(skin.error);
+      if (!skin.image) return null;
+      const depth = Number(skin.depth);
+      if (!Number.isFinite(depth) || depth < 0.1 || depth > 0.6) throw new Error("Custom Skin relief depth must be 0.1–0.6 mm.");
+      return { ...skin.image, depth };
+    },
     // Settings to send with the slice; checks values the way the app will.
     overrides() {
       if (!state.cat) return {};

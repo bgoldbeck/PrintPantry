@@ -65,6 +65,21 @@ to match the highest toolhead used, with presets matching what's loaded.
 STLs are combined into a 3MF for the slicer (one part per body, filament per
 part). STLs over 600,000 triangles aren't split into bodies.
 
+### Custom Skin
+
+In the slice dialog, open **Settings → Edit → Others → Fuzzy Skin → Custom Skin**.
+Try **Wood Grain**, or choose a PNG, JPEG, or WebP heightmap. White raises the
+surface by the selected depth (0.1–0.6 mm). Black and transparent areas stay flat.
+The image spans the part once across the print bed's X and Y axes.
+
+Use one printable STL part with a closed mesh and a nearly flat top. Custom Skin
+adds relief to upward-facing surfaces in the chosen print orientation. The base
+and walls retain their shape. Use broad features and check the sliced toolpath
+before printing, especially at coarse layer heights.
+
+The image belongs to the slice, and Print Pantry keeps the STL and regular slice
+files intact. Clear the image to make a regular slice again.
+
 ### Your own presets
 
 Built-in presets need nothing. To use your own printer or process presets,

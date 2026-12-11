@@ -25,6 +25,7 @@ from array import array
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
+from typing import Callable
 from xml.etree import ElementTree as ET
 
 import layout as L
@@ -449,7 +450,8 @@ def esc(s) -> str:
 
 
 def plate_3mf(paths: list[Path], assign: dict, dst: Path, keep_positions: bool = True, plate: int = 0,
-              copies: int = 1, bed: dict | None = None, scale: tuple | None = None) -> bool:
+              copies: int = 1, bed: dict | None = None, scale: tuple | None = None,
+              mesh_transform: Callable[[array], array] | None = None) -> bool:
     """A plain 3MF of what goes on the plate: a project 3MF's printed meshes
     and/or STLs (split into bodies), a filament per piece from ``assign``
     (0 = leave it off the plate).
@@ -483,6 +485,10 @@ def plate_3mf(paths: list[Path], assign: dict, dst: Path, keep_positions: bool =
         raise ObjectsError("Nothing left on the plate: every piece is set to don't print")
     if any(it.painted for it in keep):
         raise ObjectsError("This project has painted colours, so it can't be re-arranged or put on new toolheads here")
+    if mesh_transform:
+        if len(keep) != 1:
+            raise ObjectsError("Custom Skin requires one printable part. Leave only one part on the plate.")
+        keep[0].tris = mesh_transform(keep[0].tris)
     groups: dict[str, list[Item]] = {}
     for it in keep:
         if it.key.startswith("o"):

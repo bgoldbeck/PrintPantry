@@ -536,6 +536,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   }, heads);
   panel = createProcessPanel($("[data-process-panel]"), {
     printerId, fileId: file.id,
+    customSkinSupported: isStl,
     base: () => ({ mode: start() === "author" ? "project" : "presets", process: processSel.value, machine: machineSel.value }),
   });
   // Copies (Max, layout, "Print by object") follow the panel's Print sequence and brim.
@@ -1047,10 +1048,12 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   if (printAfter) printAfter.onchange = () => { go.textContent = printAfter.checked ? "Slice & print" : "Slice"; };
 
   go.onclick = async () => {
-    let overrides, temps;
+    let overrides, temps, customSkin;
     let pauseLayers = [];
     try {
       overrides = panel.overrides(); temps = tempsBody();
+      customSkin = panel.customSkin();
+      if (customSkin && (!isStl || extraList().length)) throw new Error("Custom Skin requires a single STL. Remove the extra STL files from the plate, or clear the Custom Skin image.");
       pauseLayers = parsePauses($("[data-pauses]")?.value || "");
     } catch (e) {
       progress.innerHTML = `<div class="notice error">${esc(e.message)}</div>`;
@@ -1067,6 +1070,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       overrides, author_profile: author(), auto_orient: !!objs.auto,
     };
     if (towerOff()) body.overrides = { ...overrides, enable_prime_tower: "0" };
+    if (customSkin) body.custom_skin = customSkin;
     if (temps) body.temps = temps;
     // A lone piece left on its own toolhead slices the file as it is.
     const lone = objs.items.length === 1 && !extraList().length && !siblings.length && !objs.compact && objs.copies === 1
