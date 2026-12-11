@@ -18,7 +18,7 @@ import { historyPage, historyPanel } from "./history.js";
 import { guidePanel } from "./guide.js";
 import { costHtml, loadPricing, spoolsPage } from "./spools.js";
 import { settingsPage } from "./temps.js";
-import { groupStls, matchesPartQuery, stlStem, stlSubdir } from "./parts.js";
+import { matchesPartQuery, sectionedGroups, stlStem, stlSubdir, UNSORTED } from "./parts.js";
 
 const view = document.getElementById("view");
 const statusEl = document.getElementById("status");
@@ -238,6 +238,63 @@ function confirmDialog({ title, text, actionLabel = "Delete" }) {
     dlg.addEventListener("close", () => { dlg.remove(); resolve(answer); });
     dlg.showModal();
   });
+}
+
+// ---------------------------------------------------------------- part sections
+// Pick the section for one or more parts. Resolves to the section name,
+// "" to take them out of their section, or null when cancelled.
+function sectionDialog({ names, order, current = "" }) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "prompt-dialog section-dialog";
+    const what = names.length === 1 ? `<strong>${esc(names[0])}</strong>` : `${names.length} parts`;
+    dlg.innerHTML = `
+      <h2>Move to section</h2>
+      <p class="muted" style="margin:0 0 12px">${what}${names.length > 1 && names.length <= 6 ? `: ${names.map(esc).join(", ")}` : ""}</p>
+      <form method="dialog">
+        ${order.length ? `<div class="section-choices">${order.map((o) =>
+          `<button type="button" class="small${o === current ? "" : " ghost"}" data-pick="${esc(o)}">${esc(o)}</button>`).join("")}</div>` : ""}
+        <label for="section-new" style="display:block;margin:12px 0 6px;font-weight:600">${order.length ? "Or a new section" : "New section"}</label>
+        <div class="section-new-row">
+          <input id="section-new" type="text" maxlength="60" placeholder="e.g. Single gang" autocomplete="off">
+          <button type="submit">Make &amp; move</button>
+        </div>
+        <div class="dialog-actions">
+          ${current ? `<button type="button" class="ghost" data-pick="" title="Put back under Unsorted">Take out of ${esc(current)}</button>` : ""}
+          <button type="button" class="ghost" data-cancel>Cancel</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    let answer = null;
+    const input = dlg.querySelector("#section-new");
+    dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
+    dlg.querySelectorAll("[data-pick]").forEach((b) => (b.onclick = () => { answer = b.dataset.pick; dlg.close(); }));
+    dlg.querySelector("form").onsubmit = (e) => {
+      e.preventDefault();
+      const v = input.value.trim();
+      if (!v) { input.focus(); return; }
+      answer = v;
+      dlg.close();
+    };
+    dlg.addEventListener("close", () => { dlg.remove(); resolve(answer); });
+    dlg.showModal();
+    if (!order.length) input.focus();
+  });
+}
+
+// Heading of a group of parts; hand-made sections get Rename / Remove.
+function partGroupHeadHtml(g) {
+  return `<div class="part-group-bar">
+    <button type="button" class="part-group-head" aria-expanded="true">
+      <span class="chev" aria-hidden="true">▾</span>
+      <span class="part-group-name">${esc(g.label)}</span>
+      <span class="part-group-count">${g.items.length}</span>
+    </button>
+    ${g.section ? `<span class="section-tools">
+      <button type="button" class="link-btn" data-section-rename="${esc(g.section)}" title="Rename this section">Rename</button>
+      <button type="button" class="link-btn" data-section-remove="${esc(g.section)}" title="Remove this section. Its parts go back to Unsorted; no file is deleted">Remove</button>
+    </span>` : ""}
+  </div>`;
 }
 
 // ---------------------------------------------------------------- tags
@@ -499,14 +556,15 @@ function projectFileHtml(f) {
 
 // OpenSCAD / FreeCAD sources: the Customize dialog renders STLs on the NAS.
 let SHOW_FILE = null;
-function parametricFileHtml(f) {
+function parametricFileHtml(f, section = null) {
   const tool = f.kind === "scad" ? "OpenSCAD" : "FreeCAD";
   return `<div class="file">
-    <div class="file-head"><span class="file-name">${esc(f.name)}</span></div>
+    <div class="file-head">${section !== null ? `<input type="checkbox" class="src-tick" data-src-tick="${f.id}" aria-label="Tick ${esc(f.name)}" title="Tick several, then Move ticked to section">` : ""}<span class="file-name">${esc(f.name)}</span></div>
     <div class="file-sub">${tool} · ${fmtSize(f.size)}</div>
     <div class="file-actions">
       <button class="small" data-customize="${f.id}" title="Change the parameters and make an STL on the NAS">Customize</button>
       <a class="button small ghost" href="${fileUrl(f.id, true)}">Download</a>
+      ${section !== null ? `<button type="button" class="small ghost" data-section-files="${f.id}" data-file-name="${esc(f.name)}" data-current="${esc(section)}" title="Sort this design into a section. STLs made from it follow it">${section ? `Section: ${esc(section)}` : "Move to section"}</button>` : ""}
       <button type="button" class="small ghost danger-text" data-delete-file="${f.id}" data-file-name="${esc(f.name)}" title="Delete this file (print history stays)">Delete</button>
     </div></div>`;
 }
@@ -658,7 +716,11 @@ async function modelPage(id) {
   const wantedId = showStlNext || SHOW_FILE || null;
   SHOW_FILE = null;
   showStlNext = null;
-  const { grouped: stlGrouped, groups: stlGroups, sorted: stls } = groupStls(rawStls, m.path);
+  const sections = m.sections || { order: [], files: {} };
+  const sectionOf = (f) => sections.files?.[f.id]?.section || "";
+  const { grouped: stlGrouped, groups: stlGroups, sorted: stls } = sectionedGroups(rawStls, sections, m.path);
+  // Customizable sources sorted into the same sections (one flat list with none).
+  const paramGroups = parametric.length > 1 ? sectionedGroups(parametric, sections, "") : null;
   const initialStl = (wantedId && stls.find((f) => f.id === wantedId)) || stls[0] || null;
 
   const partButtonHtml = (f, selectedId) => {
@@ -695,11 +757,7 @@ async function modelPage(id) {
       ${stlGrouped
         ? stlGroups.map((g) => `
           <div class="part-group" data-group="${esc(g.key)}">
-            <button type="button" class="part-group-head" aria-expanded="true">
-              <span class="chev" aria-hidden="true">▾</span>
-              <span class="part-group-name">${esc(g.label)}</span>
-              <span class="part-group-count">${g.items.length}</span>
-            </button>
+            ${partGroupHeadHtml(g)}
             <div class="parts-grid">${g.items.map((f) => partButtonHtml(f, initialStl?.id)).join("")}</div>
           </div>`).join("")
         : `<div class="parts-grid">${stls.map((f) => partButtonHtml(f, initialStl?.id)).join("")}</div>`}
@@ -755,8 +813,12 @@ async function modelPage(id) {
           <div class="panel-tools">${slicerPicker()}</div>${filePicker(`src:${m.id}:all`, projects, projectFileHtml)}</section>` : ""}
       </div>
       <div>
-        ${parametric.length ? `<section class="panel"><h2>Customizable <span class="n">${parametric.length > 1 ? plural(parametric.length, "source") : parametric[0].kind === "scad" ? "OpenSCAD" : "FreeCAD"}</span></h2>
-          ${parametric.map(parametricFileHtml).join("")}</section>` : ""}
+        ${parametric.length ? `<section class="panel params-panel" id="params-panel"><h2>Customizable <span class="n">${parametric.length > 1 ? plural(parametric.length, "design") : parametric[0].kind === "scad" ? "OpenSCAD" : "FreeCAD"}</span>
+          ${paramGroups ? `<button type="button" class="small ghost params-move" data-section-ticked disabled title="Tick designs below, then sort them into a section">Move ticked to section</button>` : ""}</h2>
+          ${paramGroups ? `<p class="muted params-hint">Each design makes its own STL: Customize, then Make STL. ${stls.length ? `${plural(stls.length, "STL")} made so far.` : "No STLs made yet."}</p>` : ""}
+          ${paramGroups?.grouped
+            ? paramGroups.groups.map((g) => `<div class="part-group params-group">${partGroupHeadHtml(g)}<div class="params-list">${g.items.map((f) => parametricFileHtml(f, sectionOf(f))).join("")}</div></div>`).join("")
+            : parametric.map((f) => parametricFileHtml(f, paramGroups ? sectionOf(f) : null)).join("")}</section>` : ""}
         ${stls.length ? `<section class="panel" id="sources"></section>` : ""}
         ${printPanels || `<section class="panel"><h2>Print files</h2><p class="empty">Nothing sliced yet. ${slicerPrinters().length
           ? "Use a Slice button to slice it here, or save"
@@ -890,7 +952,73 @@ async function modelPage(id) {
   // One handler per model page: visiting several models used to stack them
   // (each one acting with its own model).
   if (modelPageClick) view.removeEventListener("click", modelPageClick);
+  const putSections = async (body) => {
+    try {
+      await api(`/api/models/${m.id}/sections`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      route();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+  const paramsPanel = document.getElementById("params-panel");
+  if (paramsPanel) {
+    paramsPanel.addEventListener("change", (e) => {
+      if (!e.target.closest("[data-src-tick]")) return;
+      const n = paramsPanel.querySelectorAll("[data-src-tick]:checked").length;
+      const b = paramsPanel.querySelector("[data-section-ticked]");
+      if (b) {
+        b.disabled = !n;
+        b.textContent = n ? `Move ${n} ticked to section` : "Move ticked to section";
+      }
+    });
+    paramsPanel.addEventListener("click", (e) => {
+      const head = e.target.closest(".part-group-head");
+      if (!head) return;
+      const open = head.getAttribute("aria-expanded") !== "false";
+      head.setAttribute("aria-expanded", String(!open));
+      head.querySelector(".chev").textContent = open ? "▸" : "▾";
+      const list = head.closest(".part-group").querySelector(".params-list");
+      if (list) list.hidden = open;
+    });
+  }
   modelPageClick = async (e) => {
+    const secBtn = e.target.closest("[data-section-files], [data-section-ticked]");
+    if (secBtn) {
+      let ids, names, current = "";
+      if (secBtn.dataset.sectionTicked !== undefined) {
+        ids = [...view.querySelectorAll("[data-src-tick]:checked")].map((b) => b.dataset.srcTick);
+        names = ids.map((id) => m.files.find((x) => x.id === id)?.name || id);
+        const cur = new Set(ids.map((id) => sections.files?.[id]?.section || ""));
+        if (cur.size === 1) current = [...cur][0];
+      } else {
+        ids = secBtn.dataset.sectionFiles.split(",").filter(Boolean);
+        names = secBtn.dataset.fileName.split("\n");
+        current = secBtn.dataset.current || "";
+      }
+      if (!ids.length) return;
+      const pick = await sectionDialog({ names, order: sections.order || [], current });
+      if (pick === null) return;
+      await putSections({ action: "move", file_ids: ids, section: pick });
+      return;
+    }
+    const secRename = e.target.closest("[data-section-rename]");
+    if (secRename) {
+      const old = secRename.dataset.sectionRename;
+      const name = await promptDialog({ title: "Rename section", label: "Section name", value: old, actionLabel: "Rename" });
+      if (name && name !== old) await putSections({ action: "rename", section: old, new_name: name });
+      return;
+    }
+    const secRemove = e.target.closest("[data-section-remove]");
+    if (secRemove) {
+      const name = secRemove.dataset.sectionRemove;
+      const ok = await confirmDialog({ title: "Remove section?",
+        text: `The section <strong>${esc(name)}</strong> goes away and its parts move back to ${UNSORTED}. No file is deleted.`,
+        actionLabel: "Remove section" });
+      if (ok) await putSections({ action: "remove", section: name });
+      return;
+    }
     const del = e.target.closest("[data-delete-file]");
     if (del) {
       // One id, or several (comma-separated) when parts are ticked.
@@ -1120,6 +1248,8 @@ async function modelPage(id) {
     if (row && current) row.innerHTML = sliceRowHtml(current);
     const del = actions.querySelector("[data-delete-row]");
     if (del && current) del.innerHTML = deleteBtnHtml();
+    const secRow = actions.querySelector("[data-section-row]");
+    if (secRow && current) secRow.innerHTML = sectionBtnHtml();
   }
   // A part made by Customize gets its own Customize: that part's settings
   // only, starting from what it was made with, and only it is made again.
@@ -1177,6 +1307,15 @@ async function modelPage(id) {
   }
   // Delete follows the same rule as Slice: the ticked parts, or the
   // highlighted part when none is ticked. Named on the button.
+  // Move to section follows the same rule as Slice and Delete.
+  function sectionBtnHtml() {
+    const sel = toSlice();
+    if (!sel.length) return "";
+    const own = sel.length === 1 ? sections.files?.[sel[0].id] : null;
+    const label = sel.length > 1 ? `Move ${sel.length} ticked to section` : own?.section ? `Section: ${own.section}` : "Move to section";
+    const tip = own?.inherited ? `In ${own.section} because the design it was made from is. Move it to put it somewhere else` : "Sort the ticked parts (or this part) into a section";
+    return `<button type="button" class="small ghost" data-section-files="${sel.map((x) => x.id).join(",")}" data-file-name="${esc(sel.map((x) => stlStem(x.name)).join("\n"))}" data-current="${esc(own?.inherited ? "" : own?.section || "")}" title="${esc(tip)}">${esc(label)}</button>`;
+  }
   function deleteBtnHtml() {
     const sel = toSlice();
     if (!sel.length) return "";
@@ -1270,6 +1409,7 @@ async function modelPage(id) {
           <a class="button small ghost" href="${fileUrl(f.id, true)}" title="Download ${esc(f.name)}" aria-label="Download ${esc(f.name)}">Download</a>
           <button type="button" class="small ghost" data-rename-file="${f.id}" data-file-name="${esc(f.name)}" title="Rename this STL file">Rename</button>
           <button type="button" class="small ghost" data-replace-file="${f.id}" data-file-name="${esc(f.name)}" title="Swap in a new STL from your computer. Name, matched 3MFs, tags and history stay">Replace</button>
+          <span data-section-row>${sectionBtnHtml()}</span>
           <span class="stl-delete-btn" data-delete-row>${deleteBtnHtml()}</span>
         </div>
       </div>
@@ -1303,7 +1443,7 @@ async function modelPage(id) {
         headBtn.setAttribute("aria-expanded", String(!expanded));
         const chev = headBtn.querySelector(".chev");
         if (chev) chev.textContent = expanded ? "▸" : "▾";
-        const grid = headBtn.nextElementSibling;
+        const grid = headBtn.closest(".part-group")?.querySelector(".parts-grid");
         if (grid) grid.hidden = expanded;
       }
     });
