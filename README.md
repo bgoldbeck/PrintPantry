@@ -41,6 +41,13 @@ as a container on **TrueNAS SCALE**.
 * **Tags** on every model: add or remove them on the model page. The home page
   lists all tags; click one to see its models. Tags live in the app's
   database (keyed by the model's folder), so the library itself isn't touched.
+* **Sections** inside a model: sort its parts and FreeCAD/OpenSCAD designs
+  into named groups by hand ("Single gang", "Double gang"...). Tick parts or
+  designs, press **Move to section**, pick a section or type a new one; the
+  dialog also takes a part back out. Section headings have Rename and Remove
+  (removing only ungroups, no file is deleted). STLs that Customize makes
+  follow the design they came from. Kept in `pantry-sections.json` in the
+  model folder (the database, for loose files); no model file moves.
 * **Import** a model from a Printables or MakerWorld link. It downloads into
   `library/<Category>/<Model name>/` with pictures in `images/`, a
   `pantry-source.json` saying where it came from, and the site's tags. The

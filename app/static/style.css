@@ -1576,3 +1576,25 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .slice-settings .field-pair > .field:only-child { grid-column: 1 / -1; }
 .slice-dialog .temp-grid .head { font-size: .72rem; line-height: 1.05; }
 .slice-dialog .head-cards { grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); }
+
+/* Part sections: sorted by hand on the model page. */
+.part-group-bar { display: flex; align-items: center; gap: 6px; }
+.part-group-bar .part-group-head { flex: 1; min-width: 0; }
+.section-tools { display: flex; gap: 2px; flex: none; }
+.link-btn {
+  padding: 2px 6px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--ink-2); font-size: .78rem; font-weight: 600; cursor: pointer;
+}
+.link-btn:hover { background: var(--surface-2); color: var(--ink); filter: none; }
+.section-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.section-new-row { display: flex; gap: 8px; margin-bottom: 16px; }
+.section-new-row input {
+  flex: 1; min-width: 0; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+}
+.params-panel h2 .params-move { margin-left: auto; font-size: .85rem; font-weight: 600; }
+.params-hint { margin: -4px 0 10px; font-size: .88rem; }
+.params-group .params-list { padding-left: 4px; }
+.params-group .params-list > .file:first-child { border-top: 0; padding-top: 6px; }
+.params-list[hidden] { display: none; }
+.src-tick { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }

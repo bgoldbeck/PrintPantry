@@ -41,6 +41,7 @@ from .parametric import make_router as parametric_router
 from .printers import PrinterHub
 from .printers.api import make_router as printers_router
 from .scanner import UNCATEGORIZED, Scanner, make_id
+from .sections import Sections
 from .spools import Spools
 from .spools import make_router as spools_router
 from .slicing import SlicerClient, client_from_env
@@ -89,6 +90,16 @@ class OrientationBody(BaseModel):
 
 class RenameBody(BaseModel):
     name: str
+
+
+class SectionsBody(BaseModel):
+    """move: file_ids into section ('' = out of any section); rename: section -> new_name;
+    remove: delete section (files become unsorted); reorder: order."""
+    action: str = "move"
+    file_ids: list[str] = []
+    section: str = ""
+    new_name: str = ""
+    order: list[str] = []
 
 
 class CategoryChangeBody(BaseModel):
@@ -148,6 +159,7 @@ def create_app(
     auth = Auth(settings.password, settings.data)
     tags = Tags(store)
     orientations = Orientations(store)
+    sections = Sections(store, settings.library)
     hub = printers or PrinterHub(settings.printers, data=settings.data)
     history = History(settings.data / "printpantry.db", settings.data / "history", hub,
                       lambda: scanner.library, store)
@@ -396,7 +408,7 @@ def create_app(
         m = lib().models.get(model_id)
         if not m:
             raise HTTPException(404, "No such model")
-        data = {**m.detail(), "tags": tags.get(m.id)}
+        data = {**m.detail(), "tags": tags.get(m.id), "sections": sections.view(m)}
         saved = orientations.all()
         data["orientation"] = {f.id: saved[f.id] for f in m.files if f.id in saved}
         source = read_source(m)
@@ -421,6 +433,33 @@ def create_app(
         if model_id not in lib().models:
             raise HTTPException(404, "No such model")
         return {"tags": tags.set(model_id, body.tags)}
+
+    @app.put("/api/models/{model_id}/sections")
+    def put_sections(model_id: str, body: SectionsBody):
+        """Sort a model's parts into sections by hand. Only pantry-sections.json
+        (or the database, for loose files) changes; no model file is moved."""
+        m = lib().models.get(model_id)
+        if not m:
+            raise HTTPException(404, "No such model")
+        try:
+            if body.action == "move":
+                sections.move(m, body.file_ids, body.section)
+            elif body.action == "rename":
+                sections.rename(m, body.section, body.new_name)
+            elif body.action == "remove":
+                sections.remove(m, body.section)
+            elif body.action == "reorder":
+                sections.reorder(m, body.order)
+            else:
+                raise HTTPException(400, "Unknown action")
+        except KeyError:
+            raise HTTPException(404, "No such section")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        except PermissionError:
+            raise HTTPException(403, "Print Pantry isn't allowed to write in this model's folder on the NAS. "
+                                     "Run the deploy again to fix the folder permissions.")
+        return {"sections": sections.view(m)}
 
     def move_model(model_id: str, new_dir: Path) -> str:
         """Move a model's files into new_dir and carry its tags, history and
@@ -590,6 +629,10 @@ def create_app(
             new_rel = new_path.relative_to(root).as_posix()
             new_f_id = make_id(new_rel)
             orientations.migrate({file_id: new_f_id})
+            owner = next((mm for mm in lib().models.values() if any(x.id == new_f_id for x in mm.files)), None)
+            if owner:
+                old_key = sections._key(owner, f)
+                sections.migrate_paths(owner, {old_key: old_key.rsplit("/", 1)[0] + "/" + new_name if "/" in old_key else new_name})
             return {"ok": True, "id": new_f_id, "name": new_name}
         return {"ok": True, "id": file_id, "name": f.name}
 

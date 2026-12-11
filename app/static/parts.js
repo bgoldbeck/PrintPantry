@@ -187,3 +187,25 @@ export function matchesPartQuery(file, subdir, query) {
   const hay = `${file?.name ?? ""} ${subdir ?? ""}`.toLowerCase();
   return terms.every((t) => hay.includes(t));
 }
+
+export const UNSORTED = "Unsorted";
+
+/**
+ * Sections the user made by hand (``m.sections`` from the API) win over the
+ * automatic grouping: one group per section in its order, then "Unsorted"
+ * (auto-grouped by name when it's long). Without sections, groupStls as before.
+ */
+export function sectionedGroups(files, sections, modelPath = "") {
+  const order = sections?.order || [];
+  const secOf = (f) => sections?.files?.[f.id]?.section || "";
+  if (!order.length) return groupStls(files, modelPath);
+  const sortItems = (items) => [...items].sort((a, b) => naturalCompare(stlStem(a.name), stlStem(b.name)));
+  const groups = [];
+  for (const name of order) {
+    const items = files.filter((f) => secOf(f) === name);
+    if (items.length) groups.push({ key: `section:${name}`, label: name, section: name, items: sortItems(items) });
+  }
+  const rest = files.filter((f) => !order.includes(secOf(f)));
+  if (rest.length) groups.push({ key: "section:", label: UNSORTED, section: "", items: sortItems(rest) });
+  return { grouped: groups.length > 1 || !!groups[0]?.section, groups, sorted: groups.flatMap((g) => g.items) };
+}
