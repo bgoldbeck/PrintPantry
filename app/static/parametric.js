@@ -305,7 +305,7 @@ export async function openCustomizeDialog(file, onDone, scope = null) {
       </tbody></table>${info.parts.length > 1 ? `<small class="muted">Parts ticked under "Together" become one object: you pick a colour for each part when slicing.</small>` : ""}</div></div>` : ""}
     <label class="field"><span>Save as</span><input type="text" data-variant value="${esc(scope?.variant || "custom")}" maxlength="60"
       title="Name added to the file: ${esc(file.name.replace(/\.[^.]+$/, ""))} - <name>.stl. The same name replaces the last one."></label>
-    ${scoped ? "" : `<label class="check replace-check"><input type="checkbox" data-replace checked> Replace earlier versions (removes the STLs, 3MF and sliced files made from this file before)</label>`}
+    ${scoped ? "" : `<label class="check replace-check"><input type="checkbox" data-replace> Replace earlier versions (removes the STLs, 3MF and sliced files made from this file before)</label>`}
     <div data-progress></div>
     <div class="dialog-actions"><button class="ghost" data-close>Close</button>
       <button data-go${toolOk && params.length + info.parts.length ? "" : " disabled"}>${esc(goLabel)}</button></div>`;
