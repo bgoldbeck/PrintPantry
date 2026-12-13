@@ -897,11 +897,17 @@ def create_app(
         return get_prefs()
 
     @app.get("/api/files/{file_id}/toolpath")
-    def toolpath_bin(file_id: str, plate: int = 1):
+    def toolpath_bin(file_id: str, plate: int = 1, detail: bool = False):
         """Extrusion lines of a sliced file, for the print dialog's plate preview."""
         f, path = resolve(file_id)
         if f.kind not in ("gcode", "sliced3mf"):
             raise HTTPException(400, "Only sliced files have toolpaths")
+        if detail:
+            try:
+                return Response(toolpath.detailed(path, plate), media_type="application/octet-stream",
+                                headers={"Cache-Control": "private, no-store"})
+            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                raise HTTPException(422, f"Can't read the toolpath: {exc}") from None
         cache = settings.data / "toolpaths" / f"{f.id}-{plate}-{int(f.mtime)}-{f.size}-v{toolpath.VERSION}.bin"
         if not cache.is_file():
             try:

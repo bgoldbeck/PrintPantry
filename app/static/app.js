@@ -9,7 +9,7 @@
 //   #/settings         remembered temperatures per filament and plate
 import { createViewer, renderThumbnail, renderMeshThumbnail, renderToolpathThumbnail, mulM, turnM, downM, isIdentity, IDENTITY3 } from "./viewer.js";
 import { canPrintOn, loadPrinters, openPrintDialog, printerById, printersPage, startPrinterDock, startPrinterStrip, stateBadge } from "./printers.js";
-import { loadSlicer, openSliceDialog, slicerPrinters } from "./slicing.js";
+import { loadSlicer, openSliceDialog, showLayers, slicerPrinters } from "./slicing.js";
 import { openCustomizeDialog, parametricInfo, customizeScope, madeWithSettings, colourPartners } from "./parametric.js";
 // STL id -> its source and part scope, for "Customize <part>" on the model page.
 const CUSTOMIZE_SCOPES = new Map();
@@ -455,6 +455,7 @@ function plateHtml(f, p, count, fallback) {
   const title = [sourceName(f.name), printer(f.printer)?.name, count > 1 ? `Plate ${p.index} of ${count}` : ""].filter(Boolean).join(" · ");
   return `<div class="plate${thumb ? "" : " no-thumb"}">${thumb}<div>
       <div class="title">${esc(title)}</div>
+      <button type="button" class="small ghost" data-layers="${f.id}" data-index="${p.index}">View layers</button>
       <div class="facts">${facts || "<span>No time or weight info</span>"}</div>
       ${sw ? `<div class="swatches">${sw}</div>` : ""}
     </div></div>`;
@@ -847,6 +848,16 @@ async function modelPage(id) {
   });
   hydrateStlCovers(view);
   historyCtx([m]).then((ctx) => historyPanel(document.getElementById("history"), m.id, ctx));
+  view.querySelectorAll("[data-layers]").forEach((b) => {
+    b.onclick = () => {
+      const f = m.files.find((item) => item.id === b.dataset.layers);
+      const plate = f.plates.find((p) => String(p.index) === b.dataset.index);
+      const colours = Object.fromEntries(plate.filaments.map((fl) => [fl.slot - 1, fl.color || "#e9a23b"]));
+      showLayers(f.name + " · Plate " + plate.index, colours, {
+        url: `/api/files/${f.id}/toolpath?plate=${plate.index}&detail=true`,
+      });
+    };
+  });
   view.querySelectorAll("[data-print]").forEach((b) =>
     b.addEventListener("click", () => openPrintDialog(b.dataset.print, b.dataset.printer)));
   view.querySelector(".model-layout").addEventListener("click", (e) => {

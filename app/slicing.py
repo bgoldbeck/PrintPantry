@@ -43,6 +43,7 @@ class SliceRequest(BaseModel):
     author_profile: bool = False  # presets mode: carry the 3MF's own process settings over first
     # Send the result to the printer when it's sliced (the user ticked "bed is clear").
     print_after: bool = False
+    preview_only: bool = False
     # STLs without a saved print orientation are turned to the least overhang.
     auto_orient: bool = True
     # Size: x, y, z factors on the bed's axes (1 = as is), after orienting.
@@ -188,6 +189,11 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
             saved = flow_ratios(req.printer)
             body["flow_ratios"] = {n: saved[n] for n in req.filaments if n in saved}
         body.pop("print_after", None)
+        body.pop("preview_only", None)
+        if req.preview_only:
+            if req.print_after:
+                raise HTTPException(400, "A preview cannot start a print")
+            return client.call("POST", "/previews", json=body)
         printer = hub.get(req.printer) if (req.print_after and hub) else None
         if req.print_after and not (printer and printer.configured and printer.can_print):
             raise HTTPException(400, "That printer can't be sent prints from here")
@@ -283,6 +289,13 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
         presets.delete(name)
         return {"ok": True}
 
+    @router.get("/previews/{job_id}")
+    def preview(job_id: str):
+        if not job_id.isalnum():
+            raise HTTPException(404, "No such preview")
+        return Response(client.raw("GET", f"/previews/{job_id}", timeout=90),
+                        media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
     @router.get("/jobs/{job_id}")
     def job(job_id: str):
         if not job_id.isalnum():
@@ -290,7 +303,7 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
         data = client.call("GET", f"/jobs/{job_id}")
         # New files are in the library now; scan once so the page shows them
         # as soon as it reloads.
-        if data.get("state") == "done":
+        if data.get("state") == "done" and not data.get("preview_only"):
             with lock:
                 first = job_id not in rescanned
                 rescanned.add(job_id)

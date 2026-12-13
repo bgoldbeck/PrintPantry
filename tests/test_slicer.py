@@ -712,3 +712,36 @@ def test_distinct_hex_nudges_repeats():
     assert project.distinct_hex(["#202020", "#202020", "#202020"]) == ["#202020", "#212121", "#222222"]
     assert project.distinct_hex(["#ffffff", "#FFFFFF"]) == ["#FFFFFF", "#FEFEFE"]
     assert project.distinct_hex(["", "bad"])[0] == "#FFFFFF"
+
+def test_preview_never_prints_or_uses_publish_endpoint(app_client):
+    c, fake = app_client
+    body = {"file_id": _file(c, "stl")["id"], "printer": "u1", "preview_only": True}
+    assert c.post("/api/slicer/jobs", json={**body, "print_after": True}).status_code == 400
+    assert c.post("/api/slicer/jobs", json=body).status_code == 200
+    assert fake.calls[-1][:2] == ("POST", "/previews")
+    result = c.get("/api/slicer/previews/aabbccddeeff")
+    assert result.content == b"\0" * 4 and result.headers["cache-control"] == "no-store"
+    assert fake.calls[-1][:2] == ("GET", "/previews/aabbccddeeff")
+
+
+def test_trial_slice_keeps_library_untouched(svc, tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    from scripts.make_demo_library import _box, write_stl
+
+    src = svc / "trial.stl"
+    write_stl(src, _box(0, 0, 0, 8, 8, 2))
+    monkeypatch.setattr(service, "WORK", tmp_path / "work")
+    monkeypatch.setattr(service, "queue_job", lambda job: job)
+
+    def slice_cli(job, args, work, out):
+        (out / "plate_1.gcode").write_text(";LAYER_CHANGE\n;TYPE:Outer wall\nG1 Z0.2\nG1 X1 E1 F1200\n")
+        return CompletedProcess(args, 0, "", ""), {}, False
+
+    monkeypatch.setattr(service, "run_with_retries", slice_cli)
+    job = service.submit({"path": src.name, "printer": "u1", "machine": "Snapmaker U1 (0.4 nozzle)",
+                          "process": "0.20 Standard @Snapmaker U1 (0.4 nozzle)",
+                          "filaments": ["Snapmaker PLA @U1"]}, preview_only=True)
+    service.run_job(job)
+    blob = (service.WORK / "previews" / (job.id + ".bin")).read_bytes()
+    assert blob.startswith(b"PPTP") and b"LYRS" in blob and b"Outer wall" in blob and b"DIMS" in blob
+    assert job.outputs == [] and not (svc / "sliced" / "trial_U1.gcode").exists()

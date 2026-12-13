@@ -2,7 +2,7 @@
 // command line in its own container); new files land in the model's
 // "sliced" folder and show up under Print files.
 import { loadPrinters, printerById, stateBadge, watchToolheads } from "./printers.js";
-import { createPartsViewer } from "./viewer.js";
+import { createPartsViewer, createToolpathViewer } from "./viewer.js";
 import { createProcessPanel } from "./process.js";
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -12,6 +12,56 @@ async function api(path, opts) {
   if (res.status === 401) { location.href = "/login"; throw new Error("login"); }
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
   return res.json();
+}
+
+// Inspect real extrusion moves. A trial slice has no library or printer side effects.
+export async function showLayers(title, colours, { url, body }) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "layer-dialog";
+  dlg.setAttribute("aria-label", "Layer preview");
+  dlg.innerHTML = `<header><div><h2>Layer preview</h2><small class="muted"></small></div>
+    <button type="button" class="ghost">Close</button></header>
+    <div class="layer-scene"><span role="status">Loading extrusion paths…</span></div>`;
+  dlg.querySelector("small").textContent = title;
+  const box = dlg.querySelector(".layer-scene");
+  const status = box.querySelector("[role=status]");
+  const cancel = new AbortController();
+  const signal = cancel.signal;
+  let scene;
+  dlg.querySelector("button").onclick = () => dlg.close();
+  dlg.onclose = () => { cancel.abort(); scene?.dispose(); dlg.remove(); };
+  document.body.appendChild(dlg);
+  dlg.showModal();
+  try {
+    if (body) {
+      status.textContent = "Preparing trial slice… No print file will be saved or sent.";
+      let job = await api("/api/slicer/jobs", {
+        method: "POST", signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, preview_only: true, print_after: false }),
+      });
+      const start = Date.now();
+      while (job.state !== "done") {
+        if (job.state === "failed") throw new Error(job.message || "Slicing failed");
+        status.textContent = `${job.message || "Slicing…"} · ${Math.floor((Date.now() - start) / 1000)} s`;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (!dlg.open) return;
+        job = await api("/api/slicer/jobs/" + job.id, { signal });
+      }
+      url = "/api/slicer/previews/" + job.id;
+      status.textContent = "Loading extrusion paths…";
+    }
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+    const buffer = await res.arrayBuffer();
+    if (!dlg.open) return;
+    scene = createToolpathViewer(box, buffer);
+    scene.setColours(colours);
+    status.remove();
+  } catch (err) {
+    if (signal.aborted) return;
+    status.textContent = "Preview unavailable. " + err.message;
+    status.setAttribute("role", "alert");
+  }
 }
 
 let STATUS = null;
@@ -305,7 +355,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       <div data-progress></div>
       <div class="dialog-actions">${canPrintAfter ? `<label class="check print-after" title="Sends the sliced file to ${esc(printerName)} as soon as it's ready. You can close this window.">
           <input type="checkbox" data-print-after> Print when sliced <small class="muted">(bed is clear)</small></label>` : ""}
-        <button class="ghost" data-close>Cancel</button><button data-go${tooMany ? " disabled" : ""}>Slice</button></div>
+        <button class="ghost" data-close>Cancel</button>
+        <button class="ghost" data-trial title="Slice the current settings to inspect fuzzy skin, walls and infill without saving or printing"${tooMany ? " disabled" : ""}>Preview layers</button>
+        <button data-go${tooMany ? " disabled" : ""}>Slice</button></div>
     </footer>`;
 
   const $ = (sel) => dlg.querySelector(sel);
@@ -604,7 +656,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       check();
     }
     const over = slots.length > o.printer.max_filaments;
-    go.disabled = over;
+    go.disabled = $("[data-trial]").disabled = over;
     $("[data-toomany]").innerHTML = over
       ? `<div class="notice error">This project uses ${slots.length} filaments, but the ${esc(o.printer.name)} has ${o.printer.max_filaments} toolheads.</div>`
       : objs.compact ? `<div class="notice">The file lists ${listed} filaments, but its objects only use ${slots.length}, so only ${slots.length > 1 ? "those are" : "that one is"} sliced.</div>` : "";
@@ -912,7 +964,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     } else {
       objBox.innerHTML = `<div class="plate-head"><h3>Colours</h3>${together}</div>
         <div class="obj-preview" data-preview title="Build plate${BEDS[printerId] ? ` (${BEDS[printerId].join(" × ")} mm)` : ""}. Drag to turn, scroll to zoom${many ? ", click a piece to colour it" : ""}. The slicer centres the model, or lays pieces out when they print separately or as copies."><small class="muted">Loading preview...</small></div>
+        <small class="muted">Layout only. <button type="button" class="link-btn" data-plate-layers>Preview layers</button> to see skin, walls and infill.</small>
         <div data-obj-dynamic>${dynamic}</div>`;
+      objBox.querySelector("[data-plate-layers]").onclick = () => $("[data-trial]").click();
       objBox.querySelectorAll("[data-with]").forEach((c) => (c.onchange = () => {
         if (c.checked) objs.together.add(c.dataset.with); else objs.together.delete(c.dataset.with);
         forcePresets();
@@ -1047,7 +1101,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   const printAfter = $("[data-print-after]");
   if (printAfter) printAfter.onchange = () => { go.textContent = printAfter.checked ? "Slice & print" : "Slice"; };
 
-  go.onclick = async () => {
+  $("[data-trial]").onclick = () => slice(true);
+  go.onclick = () => slice(false);
+  async function slice(trial) {
     let overrides, temps, customSkin;
     let pauseLayers = [];
     try {
@@ -1059,10 +1115,6 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       progress.innerHTML = `<div class="notice error">${esc(e.message)}</div>`;
       return;
     }
-    go.disabled = true;
-    go.textContent = "Slicing...";
-    await saveRemembered();
-    dlg.querySelectorAll("select, input").forEach((x) => (x.disabled = true));
     const body = {
       file_id: file.id, printer: printerId, mode: mode(),
       machine: machineSel.value, process: processSel.value, bed_type: bedSel.value,
@@ -1097,6 +1149,20 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     if (objs.copies > 1) body.copies = objs.copies;
     if (pauseLayers.length) body.pause_layers = pauseLayers;
     if (scaled()) body.scale = objs.scale.map((v) => Math.round(v * 1e5) / 1e5);
+    if (trial) {
+      if (proj.plates > 1 && !body.plate) {
+        progress.innerHTML = '<div class="notice">Choose a single plate under Plates to preview it.</div>';
+        $("[data-plate]")?.focus();
+        return;
+      }
+      progress.replaceChildren();
+      const colours = Object.fromEntries(slots.map((_, i) => [i, slotColour(i)]));
+      return showLayers(file.name + " · Trial slice", colours, { body });
+    }
+    go.disabled = $("[data-trial]").disabled = true;
+    go.textContent = "Slicing...";
+    await saveRemembered();
+    dlg.querySelectorAll("select, input").forEach((x) => (x.disabled = true));
     if (printAfter?.checked) body.print_after = true;
     const byType = {};
     body.filaments.forEach((n, i) => {
@@ -1144,7 +1210,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       if (job.state === "failed") {
         progress.innerHTML = `<div class="notice error">${esc(job.message)}${job.log ? `<details><summary>Slicer log</summary><pre>${esc(job.log.slice(-2000))}</pre></details>` : ""}</div>`;
         go.textContent = "Slice";
-        go.disabled = false;
+        go.disabled = $("[data-trial]").disabled = false;
         dlg.querySelectorAll("select, input").forEach((x) => (x.disabled = false));
         return;
       }
@@ -1153,5 +1219,5 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       timer = setTimeout(poll, 1500);
     };
     poll();
-  };
+  }
 }

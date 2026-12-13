@@ -376,6 +376,7 @@ class Job:
     pauses: list = field(default_factory=list)  # pauses added: [{layer, z}]
     custom_skin: S.Skin | None = field(default=None, repr=False)
     skin_id: str = ""
+    preview_only: bool = False
     calib: dict = field(default_factory=dict)  # set for calibration prints (kind, test, toolhead, base, blocks)
     render: dict = field(default_factory=dict)  # set for parametric renders (see render.py)
     state: str = "queued"  # queued | running | done | failed
@@ -513,7 +514,7 @@ def oriented(paths: list[Path], orient: dict, auto: bool) -> list[Path]:
         raise BadRequest(str(exc)) from exc
 
 
-def submit(body: dict) -> Job:
+def submit(body: dict, *, preview_only: bool = False) -> Job:
     printer = PRINTERS.get(str(body.get("printer", "")))
     if not printer:
         raise BadRequest("Unknown printer")
@@ -586,7 +587,7 @@ def submit(body: dict) -> Job:
         orient=clean_orient(body.get("orient")), auto_orient=bool(body.get("auto_orient")),
         temps=clean_temps(body.get("temps")), scale=scale,
         pause_layers=pause_layers,
-        custom_skin=skin, skin_id=skin_id,
+        custom_skin=skin, skin_id=skin_id, preview_only=preview_only,
     )
     if job.by_object:
         job.keep_positions = False  # each STL its own object, printed whole one after another
@@ -1040,6 +1041,9 @@ def run_job(job: Job) -> None:
                 job.warnings.append(f"Plate {plate.get('id')}: {plate['warning_message']}")
         if job.pause_layers:
             add_pauses(job, printer, out)
+        if job.preview_only:
+            build_preview(job, printer, out)
+            return
         job.outputs = publish(job, printer, src, out)
         if not job.outputs:
             raise RuntimeError("The slicer finished but wrote no files")
@@ -1225,6 +1229,24 @@ def add_pauses(job: Job, printer: Printer, out: Path) -> None:
         job.log += "pauses before layers: " + ", ".join(str(p["layer"]) for p in job.pauses) + "\n"
 
 
+def build_preview(job: Job, printer: Printer, out: Path) -> None:
+    """Keep only the prepared scene in temporary storage. Never publish preview slices."""
+    from app.toolpath import detailed
+
+    files = [out / "result.gcode.3mf"] if printer.output == "gcode.3mf" else list(out.glob("plate_*.gcode"))
+    if len(files) != 1 or not files[0].is_file():
+        raise RuntimeError("Select one plate to preview its layers.")
+    job.message = "Preparing layer preview..."
+    data = detailed(files[0], job.plate or 1)
+    previews = WORK / "previews"
+    previews.mkdir(parents=True, exist_ok=True)
+    # The slicer has a single job worker. Bound scratch space even if the dialog is closed.
+    for old in sorted(previews.glob("*.bin"), key=lambda p: p.stat().st_mtime, reverse=True)[3:]:
+        old.unlink(missing_ok=True)
+    (previews / f"{job.id}.bin").write_bytes(data)
+    job.message = "Preview ready"
+
+
 def publish(job: Job, printer: Printer, src: Path, out: Path) -> list[str]:
     dest_dir = output_dir(src)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1338,9 +1360,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(202, submit_render(self._body()).to_json())
             if method == "POST" and url.path == "/calibration/flow":
                 return self._send(202, submit_flow(self._body()).to_json())
-            if method == "POST" and url.path == "/jobs":
+            m = re.fullmatch(r"/previews/([0-9a-f]{12})", url.path)
+            if method == "GET" and m:
+                job = JOBS.get(m.group(1))
+                path = WORK / "previews" / (m.group(1) + ".bin")
+                if not job or not job.preview_only or job.state != "done" or not path.is_file():
+                    return self._send(404, {"detail": "Preview expired. Run Preview layers again."})
+                with path.open("rb") as fh:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(os.fstat(fh.fileno()).st_size))
+                    self.end_headers()
+                    shutil.copyfileobj(fh, self.wfile)
+                return None
+            if method == "POST" and url.path in ("/jobs", "/previews"):
                 body = self._body(max_bytes=192 * 1024)  # a 256² grayscale image encodes to about 86 KiB
-                return self._send(202, submit(body).to_json())
+                return self._send(202, submit(body, preview_only=url.path == "/previews").to_json())
             return self._send(404, {"detail": "Not found"})
         except BadRequest as exc:
             return self._send(400, {"detail": str(exc)})

@@ -950,7 +950,7 @@ export async function openPrintDialog(fileId, printerId, startMap = null) {
   (async () => {
     const box = dlg.querySelector("[data-plate]"), note = dlg.querySelector("[data-plate-note]");
     try {
-      const res = await fetch(`/api/files/${encodeURIComponent(fileId)}/toolpath?plate=1`);
+      const res = await fetch(`/api/files/${encodeURIComponent(fileId)}/toolpath?plate=${plate.index || 1}&detail=true`);
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "No preview");
       const buf = await res.arrayBuffer();
       if (!dlg.isConnected) return;

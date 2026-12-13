@@ -1,6 +1,7 @@
 // Three.js STL viewer (spin with mouse / touch) and an off-screen renderer that
 // makes card thumbnails for STLs that have no picture yet.
 import * as THREE from "three";
+import { deposition, readFeatures } from "./deposition.js";
 import { STLLoader } from "three/addons/STLLoader.js";
 import { OrbitControls } from "three/addons/OrbitControls.js";
 
@@ -734,7 +735,7 @@ function earsGeometry(hull, { width, ears = 125 }) {
 // ---------------------------------------------------------------- sliced toolpath preview
 // Draws the extrusion lines of a sliced file (from /api/files/{id}/toolpath) on
 // the build plate, each filament in the colour of the toolhead it prints with.
-function parseToolpath(buffer) {
+function parseToolpath(buffer, withLayers = false) {
   const dv = new DataView(buffer);
   if (String.fromCharCode(...new Uint8Array(buffer, 0, 4)) !== "PPTP") throw new Error("Not a toolpath");
   const [bx0, by0, bx1, by1] = [4, 8, 12, 16].map((o) => dv.getFloat32(o, true));
@@ -742,11 +743,14 @@ function parseToolpath(buffer) {
   const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2, bw = bx1 - bx0, bd = by1 - by0;
   let off = 24, maxZ = 1;
   const parts = [];
+  let segments = 0;
   for (let t = 0; t < ntools; t++) {
     const tool = dv.getUint32(off, true), n = dv.getUint32(off + 4, true);
     off += 8;
-    const src = new Int16Array(buffer.slice(off, off + n * 12));
+    if (n > Math.floor((dv.byteLength - off) / 12)) throw new Error("Incomplete toolpath");
+    const src = new Int16Array(buffer, off, n * 6);
     off += n * 12;
+    segments += n;
     const pos = new Float32Array(n * 6);
     for (let k = 0; k < src.length; k += 3) {
       const z = src[k + 2] / 20;
@@ -755,8 +759,61 @@ function parseToolpath(buffer) {
     }
     parts.push({ tool, pos });
   }
-  return { parts, bw, bd, maxZ };
+  const layers = withLayers ? readToolpathLayers(dv, off, segments, parts) : null;
+  return { parts, bw, bd, maxZ, layers };
 }
+
+function toolpathTag(dv, off, tag) {
+  return off + tag.length <= dv.byteLength &&
+    [...tag].every((char, i) => dv.getUint8(off + i) === char.charCodeAt(0));
+}
+
+function readToolpathLayers(dv, off, segments, parts) {
+  if (!toolpathTag(dv, off, "LYRS")) return null;
+  const count = dv.getUint32(off + 4, true);
+  const heightsStart = off + 8;
+  const layersStart = heightsStart + count * 4;
+  const sequenceTag = layersStart + segments * 4;
+  if (sequenceTag > dv.byteLength) throw new Error("Incomplete toolpath layers");
+  if (!count) return null;
+  const heights = Float32Array.from({ length: count }, (_, i) => dv.getFloat32(heightsStart + i * 4, true));
+  const counts = new Uint32Array(count);
+  const sequenced = toolpathTag(dv, sequenceTag, "SEQS");
+  if (sequenced && sequenceTag + 4 + segments * 4 > dv.byteLength) throw new Error("Incomplete toolpath sequence");
+
+  let segment = 0;
+  for (const part of parts) {
+    // Bucket by layer, preserving each tool's extrusion order within a layer.
+    // Both preview modes then use one contiguous draw range per tool.
+    const length = part.pos.length / 6;
+    const indexStart = layersStart + segment * 4;
+    const sequenceStart = sequenceTag + 4 + segment * 4;
+    const offsets = new Uint32Array(count + 1);
+    for (let i = 0; i < length; i++) {
+      const layer = dv.getUint32(indexStart + i * 4, true);
+      if (layer >= count) throw new Error("Invalid toolpath layer");
+      offsets[layer + 1]++;
+      counts[layer]++;
+    }
+    for (let i = 1; i <= count; i++) offsets[i] += offsets[i - 1];
+    const cursor = offsets.slice();
+    const ordered = new Float32Array(part.pos.length);
+    const sequence = sequenced ? new Uint32Array(length) : null;
+    for (let i = 0; i < length; i++) {
+      const layer = dv.getUint32(indexStart + i * 4, true);
+      const dest = cursor[layer]++;
+      for (let coord = 0; coord < 6; coord++) ordered[dest * 6 + coord] = part.pos[i * 6 + coord];
+      if (sequence) sequence[dest] = dv.getUint32(sequenceStart + i * 4, true);
+    }
+    part.pos = ordered;
+    part.layerOffsets = offsets;
+    part.sequence = sequence;
+    segment += length;
+  }
+  const types = sequenced ? readFeatures(dv, sequenceTag + 4 + segments * 4, segments, parts) : null;
+  return { heights, counts, sequenced, types };
+}
+
 
 // Lower layers a little darker, so the shape reads without lighting.
 function shadeLines(lines, colours, maxZ, fallback = "#999") {
@@ -816,70 +873,275 @@ export function renderToolpathThumbnail(buffer, colours = {}, px = 384) {
   return job;
 }
 
-export function createToolpathViewer(container, buffer) {
-  const { parts, bw, bd, maxZ } = parseToolpath(buffer);
+function addToolpathControls(viewer, parts, lines, layers, setTopView) {
+  const panel = document.createElement("div");
+  panel.className = "toolpath-controls";
+  panel.innerHTML = `
+    <div class="layer-rail">
+      <output data-layer-value></output>
+      <div class="layer-track">
+        <input type="range" aria-label="Bottom layer" aria-orientation="vertical" min="1" step="1" data-bottom>
+        <input type="range" aria-label="Top layer" aria-orientation="vertical" min="1" step="1" data-layer>
+      </div>
+      <output data-bottom-value></output>
+    </div>
+    <label class="toolpath-range" data-path-row>
+      <span>Layer path <span class="toolpath-value" data-path-value></span></span>
+      <input type="range" aria-label="Layer path" min="0" step="1" data-path>
+    </label>
+    <div class="toolpath-view-options">
+      <button type="button" aria-pressed="false" data-layer-only>Layer only</button>
+      <button type="button" aria-pressed="false" data-top-view>Top view</button>
+    </div>`;
+  viewer.appendChild(panel);
 
+  const layer = panel.querySelector("[data-layer]");
+  const layerValue = panel.querySelector("[data-layer-value]");
+  const path = panel.querySelector("[data-path]");
+  const pathValue = panel.querySelector("[data-path-value]");
+  const layerOnly = panel.querySelector("[data-layer-only]");
+  const topView = panel.querySelector("[data-top-view]");
+  const { heights, counts, sequenced } = layers;
+  const hasProgress = sequenced || parts.filter(({ pos }) => pos.length > 0).length === 1;
+  if (!hasProgress) panel.querySelector("[data-path-row]").remove();
+  const bottom = panel.querySelector("[data-bottom]");
+  const bottomValue = panel.querySelector("[data-bottom-value]");
+  const rail = panel.querySelector(".layer-rail");
+  viewer.append(rail);
+  bottom.max = heights.length;
+  bottom.value = 1;
+  layer.max = heights.length;
+  layer.value = heights.length;
+  layer.disabled = heights.length === 1;
+  let selected = heights.length - 1;
+  let selectedSequence = null;
+
+  function updateDrawRanges() {
+    const count = counts[selected];
+    const shown = hasProgress ? path.valueAsNumber : count;
+    const cutoff = selectedSequence?.[shown - 1];
+    const isolate = layerOnly.getAttribute("aria-pressed") === "true";
+    const lower = isolate ? selected : bottom.valueAsNumber - 1;
+    bottom.disabled = isolate || heights.length === 1;
+    const label = (i) => (i + 1) + " / " + heights.length + "\n" + Number(heights[i].toFixed(3)) + " mm";
+    layerValue.textContent = label(selected);
+    bottomValue.textContent = label(lower);
+    bottom.setAttribute("aria-valuetext", label(lower));
+    const track = rail.querySelector(".layer-track");
+    track.style.setProperty("--low", 100 * lower / (heights.length - 1 || 1) + "%");
+    track.style.setProperty("--high", 100 * selected / (heights.length - 1 || 1) + "%");
+    parts.forEach(({ layerOffsets, sequence }, i) => {
+      const start = layerOffsets[selected];
+      const end = layerOffsets[selected + 1];
+      let stop = end;
+      if (shown === 0) {
+        stop = start;
+      } else if (shown < count && sequence) {
+        let lo = start, hi = end;
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (sequence[mid] <= cutoff) lo = mid + 1;
+          else hi = mid;
+        }
+        stop = lo;
+      } else if (shown < count) {
+        stop = Math.min(end, start + shown);
+      }
+      const from = layerOffsets[lower];
+      if (layers.types) {
+        lines[i].material.uniforms.first.value = from;
+        lines[i].geometry.instanceCount = stop;
+      } else {
+        lines[i].geometry.setDrawRange(from * 2, (stop - from) * 2);
+      }
+    });
+    if (hasProgress) {
+      pathValue.textContent = count ? `${Math.round(100 * shown / count)}%` : "—";
+      path.setAttribute("aria-valuetext", `${shown} of ${count} extrusion segments`);
+    }
+  }
+
+  function selectLayer() {
+    selected = layer.valueAsNumber - 1;
+    const z = Number(heights[selected].toFixed(3));
+    if (bottom.valueAsNumber > selected + 1) bottom.value = selected + 1;
+    layer.setAttribute("aria-valuetext", `${selected + 1} of ${heights.length}, Z ${z} millimeters`);
+    if (hasProgress) {
+      path.max = counts[selected];
+      path.value = counts[selected];
+      path.disabled = !counts[selected];
+    }
+    selectedSequence = null;
+    updateDrawRanges();
+  }
+
+  // Let a click on the track jump the nearest handle, including on touch screens.
+  rail.querySelector(".layer-track").addEventListener("pointerdown", (event) => {
+    if (event.target !== event.currentTarget || heights.length < 2) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = (rect.bottom - event.clientY - 9) / Math.max(1, rect.height - 18);
+    const value = 1 + Math.round(ratio * (heights.length - 1));
+    const handle = bottom.disabled || value >= (bottom.valueAsNumber + layer.valueAsNumber) / 2 ? layer : bottom;
+    handle.value = value;
+    handle.dispatchEvent(new Event("input", { bubbles: true }));
+    handle.focus();
+  });
+  bottom.addEventListener("input", () => {
+    if (bottom.valueAsNumber > layer.valueAsNumber) {
+      layer.value = bottom.value;
+      selectLayer();
+    } else updateDrawRanges();
+  });
+  layer.addEventListener("input", selectLayer);
+  path.addEventListener("input", () => {
+    if (sequenced && !selectedSequence && path.valueAsNumber < counts[selected]) {
+      selectedSequence = new Uint32Array(counts[selected]);
+      let dest = 0;
+      for (const { sequence, layerOffsets } of parts) {
+        const slice = sequence.subarray(layerOffsets[selected], layerOffsets[selected + 1]);
+        selectedSequence.set(slice, dest);
+        dest += slice.length;
+      }
+      selectedSequence.sort();
+    }
+    updateDrawRanges();
+  });
+  layerOnly.addEventListener("click", () => {
+    layerOnly.setAttribute("aria-pressed", layerOnly.getAttribute("aria-pressed") === "false");
+    updateDrawRanges();
+  });
+  topView.addEventListener("click", () => {
+    const on = topView.getAttribute("aria-pressed") === "false";
+    topView.setAttribute("aria-pressed", on);
+    setTopView(on);
+  });
+  selectLayer();
+}
+
+export function createToolpathViewer(container, buffer) {
+  const { parts, bw, bd, maxZ, layers } = parseToolpath(buffer, true);
+
+  if (!parts.some((p) => p.pos.length)) throw new Error("No printable moves on this plate");
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  container.appendChild(renderer.domElement);
-  const { scene } = buildScene(new THREE.Color("#999"));
+  const viewer = layers ? document.createElement("div") : container;
+  const viewport = layers ? document.createElement("div") : container;
+  if (layers) {
+    viewer.className = "toolpath-viewer";
+    viewport.className = "toolpath-viewport";
+    viewer.appendChild(viewport);
+    container.appendChild(viewer);
+  }
+  viewport.appendChild(renderer.domElement);
+  const { scene, material } = buildScene(new THREE.Color("#999"));
   const plate = new THREE.Mesh(new THREE.BoxGeometry(bw, 1, bd), new THREE.MeshStandardMaterial({ color: "#2e2e30", roughness: 0.9 }));
   plate.position.y = -0.55;
   scene.add(plate);
-  const grid = new THREE.GridHelper(Math.max(bw, bd), Math.round(Math.max(bw, bd) / 10), "#777", "#4a4a4c");
-  grid.scale.set(bw / Math.max(bw, bd), 1, bd / Math.max(bw, bd));
+  const span = Math.max(bw, bd, 10);
+  const grid = new THREE.GridHelper(span, Math.round(span / 10), "#777", "#4a4a4c");
+  grid.scale.set(bw / span, 1, bd / span);
   grid.material.transparent = true;
   grid.material.opacity = 0.5;
   scene.add(grid);
 
-  const lines = toolpathLines(parts, scene);
+  const paths = layers?.types ? deposition(parts, scene, layers.types, viewer) : null;
+  const lines = paths?.lines || toolpathLines(parts, scene);
 
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 10000);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  // Frame what's printed (with some plate around it), not the whole empty bed.
+  // Frame the print, excluding the printer's start sequence and travel moves.
   const box = new THREE.Box3();
-  lines.forEach((l) => { l.geometry.computeBoundingBox(); box.union(l.geometry.boundingBox); });
+  lines.forEach((l) => {
+    if (l.userData.box) box.union(l.userData.box);
+    else { l.geometry.computeBoundingBox(); box.union(l.geometry.boundingBox); }
+  });
   if (box.isEmpty()) box.set(new THREE.Vector3(-bw / 2, 0, -bd / 2), new THREE.Vector3(bw / 2, 1, bd / 2));
   const sz = new THREE.Vector3(), mid = new THREE.Vector3();
   box.getSize(sz); box.getCenter(mid);
-  frameCamera(camera, new THREE.Vector3(Math.max(sz.x * 1.1, bw * 0.25), sz.y, Math.max(sz.z * 1.1, bd * 0.25)), controls);
-  mid.y = 0;
-  camera.position.add(mid);
-  controls.target.add(mid);
+  const view = new THREE.Vector3(Math.max(sz.x * 1.1, bw * 0.25), sz.y, Math.max(sz.z * 1.1, bd * 0.25));
+  frameCamera(camera, view, controls);
+  const offset = new THREE.Vector3(mid.x, 0, mid.z);
+  camera.position.add(offset);
+  controls.target.add(offset);
   controls.update();
 
+  let topCamera = null, topControls = null, topView = false;
+  if (layers) {
+    const height = maxZ + Math.max(view.x, view.z, 10);
+    topCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, height * 2);
+    topCamera.up.set(0, 0, -1);
+    topCamera.position.set(mid.x, height, mid.z);
+    topControls = new OrbitControls(topCamera, renderer.domElement);
+    topControls.target.set(mid.x, 0, mid.z);
+    topControls.enableRotate = false;
+    topControls.enabled = false;
+    topControls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+    topControls.touches.ONE = THREE.TOUCH.PAN;
+    topControls.update();
+    addToolpathControls(viewer, parts, lines, layers, (on) => {
+      topView = on;
+      topControls.enabled = on;
+      controls.enabled = !on;
+    });
+  }
+
   function resize() {
-    const w = container.clientWidth || 400, h = container.clientHeight || 240;
+    const w = viewport.clientWidth || 400, h = viewport.clientHeight || 240;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (topCamera) {
+      const halfHeight = Math.max(view.z, view.x / camera.aspect, 1) * 0.55;
+      topCamera.left = -halfHeight * camera.aspect;
+      topCamera.right = halfHeight * camera.aspect;
+      topCamera.bottom = -halfHeight;
+      topCamera.top = halfHeight;
+      topCamera.updateProjectionMatrix();
+    }
   }
-  const ro = new ResizeObserver(resize);
-  ro.observe(container);
+  // A large print can have millions of moves. Render on interaction and while
+  // OrbitControls is damping, then leave the GPU idle.
+  let dirty = true;
+  const invalidate = () => { dirty = true; };
+  controls.addEventListener("change", invalidate);
+  topControls?.addEventListener("change", invalidate);
+  for (const event of ["input", "change", "click"]) viewer.addEventListener(event, invalidate);
+  const ro = new ResizeObserver(() => { resize(); invalidate(); });
+  ro.observe(viewport);
   resize();
   let frame = 0, disposed = false;
   (function tick() {
     if (disposed) return;
     frame = requestAnimationFrame(tick);
-    controls.update();
-    renderer.render(scene, camera);
+    const activeControls = topView ? topControls : controls;
+    activeControls.update();
+    if (dirty) { renderer.render(scene, activeControls.object); dirty = false; }
   })();
 
   return {
     tools: parts.map((p) => p.tool),
     // colours: {filament index: css colour}
-    setColours(colours) { shadeLines(lines, colours, maxZ); },
+    setColours(colours) {
+      invalidate();
+      if (paths) lines.forEach((line) => line.material.uniforms.filament.value.set(colours[line.userData.tool] || "#e9a23b"));
+      else shadeLines(lines, colours, maxZ);
+    },
     dispose() {
       disposed = true;
       cancelAnimationFrame(frame);
       ro.disconnect();
       controls.dispose();
+      topControls?.dispose();
+      for (const event of ["input", "change", "click"]) viewer.removeEventListener(event, invalidate);
+      paths?.dispose();
       lines.forEach((l) => { l.geometry.dispose(); l.material.dispose(); });
-      grid.geometry.dispose();
+      grid.geometry.dispose(); grid.material.dispose();
       plate.geometry.dispose(); plate.material.dispose();
+      material.dispose();
       renderer.dispose();
-      renderer.domElement.remove();
+      if (layers) viewer.remove();
+      else renderer.domElement.remove();
     },
   };
 }

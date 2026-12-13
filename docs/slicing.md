@@ -65,6 +65,27 @@ to match the highest toolhead used, with presets matching what's loaded.
 STLs are combined into a 3MF for the slicer (one part per body, filament per
 part). STLs over 600,000 triangles aren't split into bodies.
 
+### Preview layers
+
+Choose **Preview layers** in the Slice dialog to run OrcaSlicer with the current
+settings, including Fuzzy Skin or Custom Skin. Select one plate for multi-plate
+projects. The result is temporary, even when Print when sliced is checked. It
+does not replace a saved slice or send a print. The setup mesh still shows layout.
+Use **View layers** on a saved print file to inspect its actual G-code.
+
+Drag the right-hand handles to bound the visible layers. **Layer only** isolates
+the upper layer. **Layer path** follows moves in print order across tools. Try
+**Top view** for concentric fill. In **Slicing result**, filter individual line
+types or switch to filament colors. On narrow screens expand the panel below
+the preview.
+
+Roles and bead dimensions depend on the comments in the G-code. Untagged
+extrusions use a generic label. Missing dimensions default to 0.42 × 0.20 mm.
+Seams are inferred from closed wall loops. Times estimate motion at commanded
+feed rates and exclude acceleration, heating and waits. The preview omits startup
+moves before the first printed layer. Detailed previews stop at two million
+segments rather than silently skipping paths. Card thumbnails stay simplified.
+
 ### Custom Skin
 
 In the slice dialog, open **Settings → Edit → Others → Fuzzy Skin → Custom Skin**.

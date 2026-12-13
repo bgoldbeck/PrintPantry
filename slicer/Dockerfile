@@ -90,6 +90,7 @@ ENV LC_ALL=C \
 
 USER 568:568
 WORKDIR /srv/slicer
+COPY app/toolpath.py /srv/slicer/app/toolpath.py
 EXPOSE 8485
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s \
   CMD python3 -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8485/health',timeout=4)"
