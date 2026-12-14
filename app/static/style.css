@@ -1710,3 +1710,10 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
   .layer-rail input { touch-action:none; }
   .type-row { font-size:11px; grid-template-columns:minmax(80px,1fr) 48px 39px 52px 30px; }
 }
+
+/* ---------------------------------------------------------------- printer sounds toggle */
+.sound-ctl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sound-ctl .sound-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.sound-ctl .sound-toggle svg { width: 17px; height: 17px; flex: none; }
+.sound-ctl .sound-toggle.on { color: var(--accent); border-color: var(--accent); }
+.sound-ctl .sound-hint { font-size: .82rem; color: var(--ink-2); }

@@ -3,6 +3,7 @@ import { swatchHtml } from "./filament.js";
 import { estimateCost, loadPricing, money } from "./spools.js";
 import { calibrationDialog, calibrationHtml, flowSection, flowWizard } from "./calibration.js";
 import { settingsDialog } from "./settings.js";
+import { playSound, printerSounds, setSoundsEnabled, soundsBlocked, soundsEnabled } from "./sounds.js";
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -50,7 +51,10 @@ const headName = (t) => t.label || `T${t.index + 1}`;
 
 let PRINTERS = null;
 export async function loadPrinters() {
-  try { PRINTERS = (await api("/api/printers")).printers; } catch { PRINTERS = PRINTERS || []; }
+  try {
+    PRINTERS = (await api("/api/printers")).printers;
+    printerSounds(PRINTERS);
+  } catch { PRINTERS = PRINTERS || []; }
   paintDock();
   return PRINTERS;
 }
@@ -648,7 +652,7 @@ export async function printersPage(view) {
   document.title = "Printers · Print Pantry";
   const list = [...await loadPrinters()].sort((a, b) => b.configured - a.configured);
   view.innerHTML = `<div class="crumbs"><a href="#/">All categories</a></div>
-    <h1>Printers</h1><p class="sub">Status updates every few seconds. The camera refreshes about every 3 seconds.</p>
+    <div class="page-head"><h1>Printers</h1><div class="sound-ctl" data-sounds></div></div><p class="sub">Status updates every few seconds. The camera refreshes about every 3 seconds.</p>
     <div class="printer-grid">${list.map((p) => `
       <section class="panel printer-card" data-id="${p.id}" style="--c:${p.color}">
         <div class="printer-head"><h2><span class="badge printer" style="--c:${p.color}">${esc(p.name)}</span></h2>
@@ -659,6 +663,34 @@ export async function printersPage(view) {
     <section class="panel flow-panel" data-flow-panel></section>`;
 
   const stops = [];
+  const soundBox = view.querySelector("[data-sounds]");
+  function paintSounds() {
+    const on = soundsEnabled();
+    soundBox.innerHTML = `
+      <button type="button" class="small ghost sound-toggle${on ? " on" : ""}" data-sound-toggle aria-pressed="${on}"
+        title="${on ? "Sounds are on: a chime when a print starts, an alert when a printer has a problem. Click to turn off." : "Sounds are off. Click to turn on."}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 5 6 9H2v6h4l5 4V5Z"/>${on ? '<path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>' : '<path d="m22 9-6 6"/><path d="m16 9 6 6"/>'}
+        </svg>Sounds ${on ? "on" : "off"}</button>
+      <button type="button" class="small ghost" data-sound-test="start" title="Play the print-started chime">Test start</button>
+      <button type="button" class="small ghost" data-sound-test="error" title="Play the problem alert">Test error</button>
+      ${on && soundsBlocked() ? `<span class="sound-hint" title="Browsers only allow sound after you click or type on the page">Click anywhere to allow sound</span>` : ""}`;
+  }
+  paintSounds();
+  const onSoundsChange = () => paintSounds();
+  window.addEventListener("sounds:change", onSoundsChange);
+  stops.push(() => window.removeEventListener("sounds:change", onSoundsChange));
+  const onSoundClick = (e) => {
+    if (e.target.closest("[data-sound-toggle]")) {
+      const on = !soundsEnabled();
+      setSoundsEnabled(on);
+      if (on) playSound("start", true);
+      return;
+    }
+    const t = e.target.closest("[data-sound-test]");
+    if (t) playSound(t.dataset.soundTest, true);
+  };
+  soundBox.addEventListener("click", onSoundClick);
   const latest = new Map(list.map((p) => [p.id, p]));
   const pending = new Map();  // printer id -> {phase: "sending"|"error", message} for Cancel print
   function paint(p) {
