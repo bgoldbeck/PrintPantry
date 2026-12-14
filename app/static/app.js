@@ -848,19 +848,23 @@ async function modelPage(id) {
   });
   hydrateStlCovers(view);
   historyCtx([m]).then((ctx) => historyPanel(document.getElementById("history"), m.id, ctx));
-  view.querySelectorAll("[data-layers]").forEach((b) => {
-    b.onclick = () => {
-      const f = m.files.find((item) => item.id === b.dataset.layers);
-      const plate = f.plates.find((p) => String(p.index) === b.dataset.index);
+  // Selecting another tile replaces the file card, so handle its actions on the layout.
+  view.querySelector(".model-layout").addEventListener("click", (e) => {
+    const print = e.target.closest("[data-print]");
+    if (print) {
+      openPrintDialog(print.dataset.print, print.dataset.printer);
+      return;
+    }
+    const layers = e.target.closest("[data-layers]");
+    if (layers) {
+      const f = m.files.find((item) => item.id === layers.dataset.layers);
+      const plate = f.plates.find((p) => String(p.index) === layers.dataset.index);
       const colours = Object.fromEntries(plate.filaments.map((fl) => [fl.slot - 1, fl.color || "#e9a23b"]));
       showLayers(f.name + " · Plate " + plate.index, colours, {
         url: `/api/files/${f.id}/toolpath?plate=${plate.index}&detail=true`,
       });
-    };
-  });
-  view.querySelectorAll("[data-print]").forEach((b) =>
-    b.addEventListener("click", () => openPrintDialog(b.dataset.print, b.dataset.printer)));
-  view.querySelector(".model-layout").addEventListener("click", (e) => {
+      return;
+    }
     const c = e.target.closest("[data-customize]");
     if (c) {
       const pf = m.files.find((x) => x.id === c.dataset.customize);
