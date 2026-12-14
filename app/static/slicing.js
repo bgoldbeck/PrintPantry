@@ -1025,6 +1025,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       if (!piece) return;
       const before = choices();
       objs.assign[piece.key] = Number(b ? b.dataset.brush : set.dataset.set);
+      // Until a brush is picked by hand, it follows the last slot used, so the lit card matches.
+      if (!b && many && !objs.brushSet && Number(set.dataset.set) > 0) objs.brush = Number(set.dataset.set);
       forcePresets();
       savePlate();
       syncRows();
