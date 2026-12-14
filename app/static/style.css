@@ -1293,6 +1293,9 @@ button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
 .slice-dialog .fil-row .slot { min-width: 0; overflow: hidden; white-space: nowrap; }
 .slice-dialog .fil-row .slot small { overflow: hidden; text-overflow: ellipsis; }
 .slice-dialog .fil-row b { min-width: 1.8em; }
+.fil-row .unused-note { display: none; }
+.slice-dialog .fil-row.unused { opacity: .5; }
+.slice-dialog .fil-row.unused .unused-note { display: inline; }
 .slice-dialog .fil-rows { gap: 6px; }
 .slice-dialog .fil-row .dot { width: 18px; height: 18px; }
 .temp-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 8px; align-items: center; margin-bottom: 4px; }

@@ -4,6 +4,7 @@
 import { loadPrinters, printerById, stateBadge, watchToolheads } from "./printers.js";
 import { createPartsViewer, createToolpathViewer } from "./viewer.js";
 import { createProcessPanel } from "./process.js";
+import { presetShort, processLabel } from "./presetnames.js";
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -281,14 +282,16 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   const isU1 = printerId === "u1";
   let heads = printerById(printerId)?.status?.toolheads || [];
   const head = (i) => heads.find((h) => h.index === i);
-  // On the U1 filament n prints from toolhead Tn, so the preset follows what's
-  // loaded there. (The P1S maps filaments to AMS trays at print time instead.)
-  const followsHeads = !printerById(printerId)?.ams_mapping;
-  const loadedType = (i) => { const h = followsHeads && head(i); return h && h.loaded !== false ? (h.type || "").trim() : ""; };
-  const loadedVendor = (i) => { const h = followsHeads && head(i); return h && h.loaded !== false ? (h.vendor || "").trim() : ""; };
+  // Filament n prints from toolhead Tn on the U1, and from AMS slot n (A1..A4)
+  // on the P1S unless that slot holds another material, so the preset follows
+  // what's loaded there.
+  const amsSlots = !!printerById(printerId)?.ams_mapping;
+  const loadedType = (i) => { const h = head(i); return h && h.loaded !== false ? (h.type || "").trim() : ""; };
+  const loadedVendor = (i) => { const h = head(i); return h && h.loaded !== false ? (h.vendor || "").trim() : ""; };
   const headColour = (i) => { const h = head(i); return h && h.loaded !== false && h.color ? h.color : ""; };
   const slotColour = (i) => headColour(i) || slots[i]?.colour || PALETTE[i % PALETTE.length];
-  const slotTag = (i) => (isU1 ? `T${i + 1}` : `${i + 1}`);
+  const slotTag = (i) => (isU1 ? `T${i + 1}`
+    : amsSlots ? (head(i)?.label || `${"ABCD"[Math.floor(i / 4)] || "#"}${(i % 4) + 1}`) : `${i + 1}`);
   const siblings = (ctx.siblings || []).filter((s) => s.id !== file.id);
   // Per-object state, filled by loadObjects().
   const objs = { items: [], assign: {}, together: new Set(), keep: null, active: false, brush: 1, overlapping: false,
@@ -367,26 +370,42 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   let chosen = [];  // filament preset per row, kept while rows come and go
   const byHand = new Set();  // rows whose preset the user picked; the rest follow the loaded spool
 
+  // What's in slot i, as loaded on the printer, else as the file says.
   function rowLabel(s, i) {
     const many = slots.length > 1 || objs.active;
     const tag = many ? `<b>${esc(slotTag(i))}</b>` : "";
     const lt = loadedType(i);
-    if (s.extra) {
-      return `${tag}${swatch(slotColour(i))}<small>${lt ? `loaded: ${esc(lt)}` : "any filament"}</small>`;
-    }
+    const h = head(i);
+    const fileHad = !s.extra && s.type ? s.type : "";
+    let what;
     if (lt) {
-      const had = s.type && s.type.toUpperCase() !== lt.toUpperCase() ? ` · file had ${esc(s.type)}` : "";
       const v = loadedVendor(i);
-      return `${tag}${swatch(headColour(i) || s.colour)}<small>loaded: ${esc(lt)}${v ? ` · ${esc(v)}` : ""}${had}</small>`;
-    }
-    const col = headColour(i) || (objs.active ? slotColour(i) : s.colour);
-    return `${tag}${s.type || col ? `${swatch(col)}<small>file had ${esc(s.type || "filament")}</small>` : "<small>any filament</small>"}`;
+      const had = fileHad && fileHad.toUpperCase() !== lt.toUpperCase() ? ` · file had ${esc(fileHad)}` : "";
+      what = `${esc(lt)}${v ? ` · ${esc(v)}` : ""}${had}`;
+    } else if (h && h.loaded === false) what = `empty${fileHad ? ` · file had ${esc(fileHad)}` : ""}`;
+    else what = fileHad ? `file had ${esc(fileHad)}` : "not set";
+    const col = headColour(i) || (objs.active || s.extra ? slotColour(i) : s.colour);
+    return `${tag}${swatch(col)}<small>${what}</small><small class="unused-note"> · no pieces</small>`;
+  }
+  // Filament slots some piece prints from (all of them when pieces are painted).
+  function usedSlots() {
+    if (!objs.active || objs.items.some((it) => it.painted)) return null;
+    return new Set(objs.items.filter((it) => !isOff(it)).map(slotOf));
+  }
+  function markUnused() {
+    const used = usedSlots();
+    filRowsBox.querySelectorAll(".fil-row").forEach((row, i) => {
+      const off = !!used && !used.has(i + 1);
+      row.classList.toggle("unused", off);
+      row.title = off ? `No piece prints from ${slotTag(i)}, so this filament isn't used.` : "";
+    });
   }
   function renderFilRows() {
     filRowsBox.innerHTML = slots.map((s, i) => `
         <label class="fil-row"><span class="slot">${rowLabel(s, i)}</span>
           <select data-fil="${i}"></select></label>`).join("");
-    filRowsBox.querySelectorAll(".slot").forEach((el) => (el.title = `${el.textContent.trim()}. The preset beside it is what gets sliced.`));
+    filRowsBox.querySelectorAll(".slot").forEach((el, i) => (el.title = `${amsSlots ? `AMS slot ${slotTag(i)}` : slotTag(i)}: ${el.textContent.trim()}. The preset beside it is what gets sliced.`));
+    markUnused();
     filSels().forEach((sel) => (sel.onchange = () => {
       chosen[Number(sel.dataset.fil)] = sel.value;
       byHand.add(Number(sel.dataset.fil));
@@ -409,7 +428,12 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   function fillFor(machine, keep) {
     const procs = o.processes[machine] || { names: [], user: [], default: "" };
     const wantProc = keep && procs.names.includes(processSel.value) ? processSel.value : (machine === d.machine ? d.process : procs.default);
-    processSel.innerHTML = procs.names.map((n) => option(n, procs.user.includes(n) ? `${n} (yours)` : n, n === wantProc)).join("");
+    // Short names, unless two presets would read the same.
+    const labels = procs.names.map((n) => (procs.user.includes(n) ? `${presetShort(n)} (yours)` : processLabel(n)));
+    const label = (n, i) => (labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]) ? n : labels[i]);
+    processSel.innerHTML = procs.names.map((n, i) => option(n,
+      `${label(n, i)}${n === procs.default && !procs.user.includes(n) ? " · recommended" : ""}`, n === wantProc)).join("");
+    processSel.title = `${processSel.value}. The mm is layer height, not nozzle size.`;
     const fils = o.filaments[machine] || [];
     filSels().forEach((sel, i) => {
       // A preset the user picked stays; otherwise follow the material loaded on
@@ -430,7 +454,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
         || ofType[0]?.name || fils.find((f) => f.type === "PLA")?.name || fils[0]?.name;
       const cal = o.calibrated || {};
       sel.innerHTML = fils.map((f) => option(f.name,
-        `${f.name}${f.user ? " (yours)" : ""}${cal[f.name] ? ` · flow ${cal[f.name]} ✓` : ""}`, f.name === pick)).join("");
+        `${presetShort(f.name)}${f.user ? " (yours)" : ""}${cal[f.name] ? ` · flow ${cal[f.name]} ✓` : ""}`, f.name === pick)).join("");
+      sel.title = sel.value;
       chosen[i] = sel.value;
     });
     if (!procs.names.length || !fils.length) warnBox.innerHTML = `<div class="notice warn">No process or filament presets for ${esc(machine)}.</div>`;
@@ -601,7 +626,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     if (typeof renderCopies === "function" && objs.items.length) { renderCopies(); paintObjects(); }
   };
   machineSel.onchange = () => { fillFor(machineSel.value, true); check(); };
-  processSel.onchange = check;
+  processSel.onchange = () => { processSel.title = `${processSel.value}. The mm is layer height, not nozzle size.`; check(); };
   bedSel.onchange = check;
   dlg.querySelectorAll('input[name="start"]').forEach((r) => (r.onchange = () => { check(); objectsChanged(); }));
 
@@ -674,6 +699,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const activeSlot = objs.items.length === 1 ? slotOf(objs.items[0]) : objs.brush;
     objBox.querySelectorAll("[data-brush]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.brush) === activeSlot)));
     viewer?.setColours(objs.items.map((it) => (isOff(it) ? null : slotColour(slotOf(it) - 1))));
+    markUnused();
     // The slicer lays out separate objects itself when it gets a plain file
     // (STLs, a plain 3MF, or a project with pieces added or left off).
     const arranged = isStl || reshaped() || !proj.printer_model;
@@ -950,9 +976,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     }).join("") + (many ? `<button type="button" class="sw off" data-set="0" title="Don't print this piece">✕</button>` : "");
     const dynamic = `
       <div class="brush">
-        ${many ? `<div class="brush-hint"><small>Pick a colour, then click pieces in the preview</small>
+        ${many ? `<div class="brush-hint"><small><b>Paint pieces:</b> pick ${amsSlots ? "an AMS slot" : isU1 ? "a toolhead" : "a filament"}, then click pieces in the preview (or use each piece's dots below)</small>
           <button type="button" class="head-off" data-brush="0" title="Click pieces to leave them off the plate">✕ Don't print</button></div>`
-          : `<small>Choose a filament for this piece</small>`}
+          : `<small>Print this piece from ${amsSlots ? "AMS slot" : isU1 ? "toolhead" : "filament"}:</small>`}
         <div class="head-cards">${cards}</div>
       </div>
       <div class="obj-rows">${objs.items.map((it, i) => `
@@ -992,7 +1018,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const dyn = objBox.querySelector("[data-obj-dynamic]");
     dyn.onclick = (e) => {
       const b = e.target.closest("[data-brush]");
-      if (b && many) { objs.brush = Number(b.dataset.brush); paintObjects(); return; }
+      if (b && many) { objs.brush = Number(b.dataset.brush); objs.brushSet = true; paintObjects(); return; }
       const set = e.target.closest("[data-set]");
       if (!b && !set) return;
       const piece = b ? objs.items[0] : objs.items[Number(set.closest("[data-row]").dataset.row)];
@@ -1037,6 +1063,11 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       for (const it of objs.items) if (savedPlate.off.includes(it.key)) objs.assign[it.key] = 0;
     }
     compactFilaments();
+    // Paint with the slot most pieces already use, so the highlighted card matches the plate.
+    const tally = {};
+    for (const it of objs.items) if (!isOff(it)) tally[slotOf(it)] = (tally[slotOf(it)] || 0) + 1;
+    const top = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
+    if (top && objs.items.length > 1 && !objs.brushSet) objs.brush = Number(top[0]);
     forcePresets();
     objs.active = objs.items.length > 0 || extraList().length > 0 || objs.copies > 1;
     objs.q = q;

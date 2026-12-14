@@ -1,6 +1,7 @@
 // Calibration on the Printers page: the printer's own calibrations (bed mesh,
 // input shaper, ...) and the filament flow ratio wizard.
 import { cameraLoop, fmtAge } from "./printers.js";
+import { presetShort, processLabel } from "./presetnames.js";
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -237,7 +238,7 @@ export async function flowWizard(printers, want, onChange) {
       const procs = o.processes[machineSel.value] || { names: [], user: [], default: "" };
       const wantProc = keep && procs.names.includes(processSel.value) ? processSel.value
         : procs.names.includes(lastHere.process) ? lastHere.process : procs.default;
-      processSel.innerHTML = procs.names.map((n) => option(n, procs.user.includes(n) ? `${n} (yours)` : n, n === wantProc)).join("");
+      processSel.innerHTML = procs.names.map((n) => option(n, procs.user.includes(n) ? `${presetShort(n)} (yours)` : processLabel(n), n === wantProc)).join("");
       const fils = o.filaments[machineSel.value] || [];
       const type = (headInfo().type || "").toUpperCase();
       const byType = lastHere.byType?.[type];
@@ -249,7 +250,7 @@ export async function flowWizard(printers, want, onChange) {
       const guess = type ? [...fils].sort((x, y) => score(y) - score(x))[0]?.name : "";
       const pick = [keep && filSel.value, want.filament, byType, guess, o.defaults.filaments?.[0]]
         .find((n) => n && fils.some((f) => f.name === n));
-      filSel.innerHTML = fils.map((f) => option(f.name, `${f.name}${f.user ? " (yours)" : ""}`, f.name === pick)).join("");
+      filSel.innerHTML = fils.map((f) => option(f.name, `${presetShort(f.name)}${f.user ? " (yours)" : ""}`, f.name === pick)).join("");
     }
     function update() {
       const fils = o.filaments[machineSel.value] || [];
