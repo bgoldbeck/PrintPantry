@@ -671,7 +671,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       row.style.setProperty("--c", isOff(it) ? "transparent" : slotColour(slot - 1));
       row.querySelectorAll("[data-set]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.set) === slot)));
     });
-    objBox.querySelectorAll("[data-brush]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.brush) === objs.brush)));
+    const activeSlot = objs.items.length === 1 ? slotOf(objs.items[0]) : objs.brush;
+    objBox.querySelectorAll("[data-brush]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.brush) === activeSlot)));
     viewer?.setColours(objs.items.map((it) => (isOff(it) ? null : slotColour(slotOf(it) - 1))));
     // The slicer lays out separate objects itself when it gets a plain file
     // (STLs, a plain 3MF, or a project with pieces added or left off).
@@ -936,7 +937,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const many = objs.items.length > 1;
     const painted = objs.items.some((it) => it.painted);
     const box = objBox.querySelector("[data-obj-dynamic]");
-    // Big swatches, one per toolhead: the brush for clicking pieces in the preview.
+    // Big swatches, one per toolhead: assign a lone piece directly, or pick a brush for multiple pieces.
     const cards = Array.from({ length: n }, (_, i) => {
       const k = headInfo(i);
       return `<button type="button" class="head-card${k.empty ? " empty" : ""}" data-brush="${i + 1}" style="--c:${esc(k.colour)};--on:${inkOn(k.colour)}" title="${esc(headTitle(i))}">
@@ -948,9 +949,12 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       return `<button type="button" class="sw${headInfo(i).empty ? " empty" : ""}" data-set="${i + 1}" style="--c:${esc(c)};--on:${inkOn(c)}" title="${esc(headTitle(i))}">${esc(slotTag(i))}</button>`;
     }).join("") + (many ? `<button type="button" class="sw off" data-set="0" title="Don't print this piece">✕</button>` : "");
     const dynamic = `
-      ${many ? `<div class="brush"><div class="brush-hint"><small>Pick a colour, then click pieces in the preview</small>
-          <button type="button" class="head-off" data-brush="0" title="Click pieces to leave them off the plate">✕ Don't print</button></div><div class="head-cards">${cards}</div></div>`
-        : `<div class="brush"><small>Toolhead</small></div>`}
+      <div class="brush">
+        ${many ? `<div class="brush-hint"><small>Pick a colour, then click pieces in the preview</small>
+          <button type="button" class="head-off" data-brush="0" title="Click pieces to leave them off the plate">✕ Don't print</button></div>`
+          : `<small>Choose a filament for this piece</small>`}
+        <div class="head-cards">${cards}</div>
+      </div>
       <div class="obj-rows">${objs.items.map((it, i) => `
         <div class="obj-row" data-row="${i}">
           <span class="obj-name">${esc(it.name)}<small>${sizeOf(it).map(mm).join(" × ")} mm${proj.plates > 1 && it.plate ? ` · plate ${it.plate}` : ""}${it.painted ? " · painted" : ""}</small></span>
@@ -988,11 +992,13 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const dyn = objBox.querySelector("[data-obj-dynamic]");
     dyn.onclick = (e) => {
       const b = e.target.closest("[data-brush]");
-      if (b) { objs.brush = Number(b.dataset.brush); paintObjects(); return; }
+      if (b && many) { objs.brush = Number(b.dataset.brush); paintObjects(); return; }
       const set = e.target.closest("[data-set]");
-      if (!set) return;
+      if (!b && !set) return;
+      const piece = b ? objs.items[0] : objs.items[Number(set.closest("[data-row]").dataset.row)];
+      if (!piece) return;
       const before = choices();
-      objs.assign[objs.items[Number(set.closest("[data-row]").dataset.row)].key] = Number(set.dataset.set);
+      objs.assign[piece.key] = Number(b ? b.dataset.brush : set.dataset.set);
       forcePresets();
       savePlate();
       syncRows();
