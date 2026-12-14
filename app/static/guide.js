@@ -40,7 +40,7 @@ export async function guidePanel(el, model, opts = {}) {
     el.innerHTML = `
       <div class="guide-head">
         <button type="button" class="guide-toggle" aria-expanded="${open}">
-          <span class="chev">${open ? "▾" : "▸"}</span> Print guide
+          <span class="chev">${open ? "▾" : "▸"}</span> Print guide notes
           ${has && guide.by ? `<span class="guide-by ${esc(guide.by)}">${esc(BY[guide.by] || guide.by)}${guide.ai_model ? ` · ${esc(guide.ai_model)}` : ""}</span>` : ""}
         </button>
         <div class="guide-actions">

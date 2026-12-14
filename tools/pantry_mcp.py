@@ -131,6 +131,22 @@ TOOLS = [
         "run": lambda a: api("PUT", f"/api/files/{q(a['file_id'])}/rename", {"name": a["name"]}),
     },
     {
+        "name": "get_notes",
+        "description": "Read a model's \"Print guide notes\" (Markdown, saved as pantry-guide.md in the "
+                       "model folder). Empty markdown means the model has no notes yet.",
+        "inputSchema": {"type": "object", "required": ["model_id"], "properties": {"model_id": _str("model id")}},
+        "run": lambda a: api("GET", f"/api/models/{q(a['model_id'])}/guide"),
+    },
+    {
+        "name": "set_notes",
+        "description": "Replace a model's \"Print guide notes\" with this Markdown. Read them with get_notes "
+                       "first and send the whole edited text: this overwrites. Empty text deletes the notes. "
+                       "Build sets go in a ```builds block: [{\"group\", \"name\", \"note\", \"parts\": [[\"file.stl\", 2]]}].",
+        "inputSchema": {"type": "object", "required": ["model_id", "markdown"], "properties": {
+            "model_id": _str("model id"), "markdown": _str("the full notes, Markdown")}},
+        "run": lambda a: api("PUT", f"/api/models/{q(a['model_id'])}/guide", {"markdown": a["markdown"]}),
+    },
+    {
         "name": "api_request",
         "description": "Call any other Print Pantry /api/ endpoint (GET, PUT or POST; no DELETE). "
                        "See /openapi.json-style routes, e.g. GET /api/history, PUT /api/models/{id}/sections.",
