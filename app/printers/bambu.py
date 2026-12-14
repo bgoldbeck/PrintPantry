@@ -31,6 +31,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from . import errors
 from .base import IDLE_STATES, Calibration, Printer, PrinterError, Setting, Status, Temp, Toolhead
 
 log = logging.getLogger("printpantry.bambu")
@@ -519,19 +520,15 @@ class BambuPrinter(Printer):
                 st.message = f"Print failed (error {error_text(err)})"
         elif err and st.state in ("printing", "paused"):
             st.message = f"Printer error {error_text(err)}"
+        hms = [e for e in (r.get("hms") or []) if isinstance(e, dict)]
         if err and err not in CANCEL_CODES and st.state in ("printing", "paused", "failed"):
-            code = error_text(err)
-            st.problem = {
-                "title": f"Printer error {code}", "head": None, "code": code, "raw": st.message, "level": "error",
-                "action": "",
-                "detail": "The P1S stopped with an error code. Its screen (and the Bambu Handy app) show the full text.",
-                "fix": ["Read the message on the printer's screen and fix what it asks for.",
-                        f"Search {code} on wiki.bambulab.com for step-by-step help.",
-                        "Press Resume when it's fixed, or Cancel."],
-            }
-        hms = r.get("hms") or []
-        if hms and not st.message and st.state in ("printing", "paused"):
-            st.message = f"{len(hms)} printer warning(s) on the screen"
+            st.problem, others = errors.bambu_error(err, hms, st.state)
+            st.message = ("Print failed: " if st.state == "failed" else "") + f"{st.problem['title']} ({error_text(err)})"
+            st.blockers.extend(others)
+        elif hms and st.state in ("printing", "paused"):
+            st.blockers.extend(p for p in (errors.bambu_hms(e) for e in hms) if p)
+            if not st.message:
+                st.message = st.blockers[0]["title"] if st.blockers else f"{len(hms)} printer warning(s) on the screen"
 
         st.file = str(r.get("subtask_name") or r.get("gcode_file") or "")
         if st.state in ("printing", "paused") or (st.file and st.state in ("complete", "cancelled", "failed")):

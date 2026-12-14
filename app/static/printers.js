@@ -427,7 +427,7 @@ function problemHtml(x, st) {
   const btn = x.action === "set_filament" && heads.length
     ? `<button type="button" class="small" data-setfil="${heads.join(",")}">Set filament${st.state === "paused" ? " and resume" : ""}</button>` : "";
   return `<div class="notice ${x.level === "warning" ? "warn" : "error"} small-notice problem">
-    <div class="problem-title"><b>${esc(x.title)}</b>${x.code ? ` <span class="problem-code" title="${esc(x.raw || "")}">code ${esc(x.code)}</span>` : ""}</div>
+    <div class="problem-title"><b>${esc(x.title)}</b>${x.code ? ` <span class="problem-code" title="${esc(x.raw || "")}">code ${esc(x.code)}</span>` : ""}${x.link ? ` <a class="problem-link" href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.link_label || "Help")} ↗</a>` : ""}</div>
     ${x.detail ? `<div class="problem-detail">${esc(x.detail)}</div>` : ""}
     ${x.fix?.length ? `<ol class="problem-fix">${x.fix.map((f) => `<li>${esc(f)}</li>`).join("")}</ol>` : ""}
     ${btn ? `<div class="file-actions">${btn}</div>` : ""}

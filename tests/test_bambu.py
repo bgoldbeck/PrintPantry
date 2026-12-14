@@ -173,6 +173,40 @@ def test_failed_and_cancelled(p1s):
     assert st.state == "failed" and "0700-8011" in st.message
 
 
+def test_error_explained_in_plain_words(p1s):
+    p1s.refresh()
+    # AMS run-out while printing: the P1S pauses with 0700-8011 and an HMS entry naming the slot.
+    p1s.on_report(report(gcode_state="PAUSE", print_error=0x07008011, subtask_name="a.gcode.3mf",
+                         hms=[{"attr": 0x07002000, "code": 0x00020001}]))
+    st = p1s.refresh()
+    p = st.problem
+    assert p["title"] == "Filament ran out" and p["code"] == "0700-8011"
+    assert "Slot 1" in p["detail"]
+    assert p["link"].endswith("/hmscode/0700_2000_0002_0001")
+    assert any("Resume" in f for f in p["fix"])
+    assert st.blockers == []  # the matching HMS entry is folded in, not shown twice
+    assert st.message.startswith("Filament ran out")
+
+
+def test_unknown_curated_code_uses_bambu_text(p1s):
+    p1s.refresh()
+    p1s.on_report(report(gcode_state="PAUSE", print_error=0x0300800F, subtask_name="a.gcode.3mf"))
+    p = p1s.refresh().problem
+    assert "door" in p["title"].lower() and "e.bambulab.com" in p["link"]
+    p1s.on_report(report(gcode_state="PAUSE", print_error=0x0ABC1234, subtask_name="a.gcode.3mf"))
+    p = p1s.refresh().problem
+    assert p["title"] == "Printer error 0ABC-1234" and p["fix"]
+
+
+def test_hms_warnings_while_printing(p1s):
+    p1s.refresh()
+    p1s.on_report(report(gcode_state="RUNNING", subtask_name="a.gcode.3mf",
+                         hms=[{"attr": 0x07002000, "code": 0x00020001}, {"attr": 1, "code": 2}]))
+    st = p1s.refresh()
+    assert st.problem is None and len(st.blockers) == 1
+    assert st.blockers[0]["code"] == "0700_2000_0002_0001" and "run out" in st.blockers[0]["title"]
+
+
 def test_offline_when_not_connected(p1s):
     p1s.fake.connected = False
     p1s.fake.error = "refused"
