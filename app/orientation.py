@@ -18,7 +18,9 @@ IDENTITY = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 
 
 def clean(value) -> list[float] | None:
-    """A rotation as 9 rounded numbers, or None for "as the file is".
+    """A rotation as 9 rounded numbers, or None for "not set" (auto-orient
+    decides when slicing). The identity is kept: "print it the way the file
+    lies", which auto-orient then leaves alone.
     Raises ValueError for anything that isn't a proper rotation."""
     if value is None:
         return None
@@ -38,7 +40,7 @@ def clean(value) -> list[float] | None:
     if det < 0:
         raise ValueError("That rotation mirrors the model")
     m = [round(v, 9) + 0.0 for v in m]
-    return None if all(abs(a - b) < 1e-9 for a, b in zip(m, IDENTITY)) else m
+    return list(IDENTITY) if all(abs(a - b) < 1e-9 for a, b in zip(m, IDENTITY)) else m
 
 
 class Orientations:

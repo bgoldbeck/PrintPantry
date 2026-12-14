@@ -670,7 +670,8 @@ def create_app(
     @app.put("/api/files/{file_id}/orientation")
     def put_orientation(file_id: str, body: OrientationBody):
         """Save how an STL lies on the bed for printing (the file stays as it
-        is; slicing turns a copy). null = print it as the file is."""
+        is; slicing turns a copy). The identity = print it as the file lies;
+        null = not set, so auto-orient (if on) decides when slicing."""
         f, _ = resolve(file_id)
         if f.kind != "stl":
             raise HTTPException(400, "Only STLs can be turned for printing")

@@ -1500,6 +1500,9 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .slice-dialog .slice-checks:has(> div:empty + div:empty) { display: none; }
 .slice-dialog .slice-checks .check { margin: 0; font-weight: 500; }
 .slice-dialog .prime-note { margin: 2px 0 8px 30px; }
+.slice-dialog .slice-checks > [data-orient]:has(.orient-row) { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
+.slice-dialog .orient-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
+.slice-dialog .orient-row .orient-label { font-weight: 700; margin-right: 4px; }
 
 /* Print orientation buttons over the 3D view (model page) */
 .viewer .orient-bar {

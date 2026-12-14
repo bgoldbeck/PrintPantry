@@ -500,8 +500,8 @@ def clean_orient(value) -> dict:
             m = OR.clean_matrix(m)
         except OR.OrientError as exc:
             raise BadRequest(str(exc)) from exc
-        if m:
-            out[str(rel)] = list(m)
+        # The identity stays: "as the file lies", so auto-orient leaves it alone.
+        out[str(rel)] = list(m) if m else list(OR.IDENTITY3)
     return out
 
 

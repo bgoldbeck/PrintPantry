@@ -103,7 +103,11 @@ def test_slice_dialog_objects_use_orientation(tmp_path, monkeypatch):
     assert auto["items"][0]["size"][2] == pytest.approx(3, abs=0.1)
     with pytest.raises(service.BadRequest):
         service.clean_orient({"Spacer/spacer.stl": [1, 2]})
-    assert service.clean_orient({"Spacer/spacer.stl": list(OR.IDENTITY3)}) == {}
+    # "As the file lies" is kept, so auto-orient doesn't turn it.
+    assert service.clean_orient({"Spacer/spacer.stl": list(OR.IDENTITY3)}) == {"Spacer/spacer.stl": list(OR.IDENTITY3)}
+    kept = service.list_objects({"paths": ["Spacer/spacer.stl"], "auto_orient": True,
+                                 "orient": {"Spacer/spacer.stl": list(OR.IDENTITY3)}})
+    assert kept["items"][0]["size"][2] == pytest.approx(30, abs=0.1)
 
 
 def test_other_bed_only_for_projects_saved_for_another_printer():

@@ -2,7 +2,7 @@
 // command line in its own container); new files land in the model's
 // "sliced" folder and show up under Print files.
 import { loadPrinters, printerById, stateBadge, watchToolheads } from "./printers.js";
-import { createPartsViewer, createToolpathViewer } from "./viewer.js";
+import { createPartsViewer, createToolpathViewer, IDENTITY3, isIdentity, mulM, turnM } from "./viewer.js";
 import { createProcessPanel } from "./process.js";
 import { presetShort, processLabel } from "./presetnames.js";
 const esc = (s) =>
@@ -913,11 +913,60 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   // (that one wins). On by default, remembered in this browser.
   const ORIENT_KEY = "pp.slice.autoOrient";
   try { objs.auto = localStorage.getItem(ORIENT_KEY) !== "0"; } catch { objs.auto = true; }
+  // This STL's saved way up (the model page's Print orientation): undefined =
+  // not fetched yet, null = not set (auto-orient decides), identity = as the file lies.
+  objs.orient = undefined;
+  async function fetchOrient() {
+    try { objs.orient = (await api(`/api/files/${encodeURIComponent(file.id)}/orientation`)).matrix || null; } catch { objs.orient = null; }
+    renderOrient();
+  }
+  async function saveOrient(matrix, note) {
+    objs.orientNote = "Saving...";
+    renderOrient();
+    try {
+      objs.orient = (await api(`/api/files/${encodeURIComponent(file.id)}/orientation`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ matrix }),
+      })).matrix || null;
+      objs.orientNote = note || "";
+      loadObjects();  // the preview (and what gets sliced) turns
+    } catch (e) { objs.orientNote = `Not saved: ${e.message}`; }
+    renderOrient();
+  }
+  // Way up on the bed for the STL itself: Auto, as the file lies, or tipped a quarter turn.
+  function orientRow() {
+    if (!isStl) return "";
+    const m = objs.orient;
+    const kept = !!m && isIdentity(m), turned = !!m && !kept;
+    const note = objs.orientNote || (m === undefined ? "" : turned ? "Saved way up" : kept ? "As the file lies"
+      : objs.auto ? "Auto: least overhang" : "As the file lies");
+    const btn = (act, label, on, tip) => `<button type="button" class="small${on ? "" : " ghost"}" data-orient-act="${act}" aria-pressed="${on}" title="${esc(tip)}">${label}</button>`;
+    return `<div class="orient-row" title="How ${esc(file.name)} goes on the bed. Saved for this STL (the model page's Print orientation), so it's used every time.">
+      <span class="orient-label">Way up</span>
+      ${btn("auto", "Auto", !m && objs.auto, "Turn it to the side with the least overhang")}
+      ${btn("file", "As file", kept || (!m && !objs.auto), "Print it the way the file lies, e.g. base flat on the bed")}
+      ${btn("x", "Tip ↕", false, "Tip it over a quarter turn (front to back)")}
+      ${btn("y", "Tip ↔", false, "Tip it over a quarter turn (side to side)")}
+      <small class="muted">${esc(note)}</small></div>`;
+  }
+  async function orientAct(act) {
+    if (act === "file") return saveOrient(IDENTITY3.slice(), "As the file lies");
+    // Auto and tips start from what the preview shows now.
+    let now = objs.orient;
+    if ((act === "auto" || !now) && (act === "auto" || objs.auto)) {
+      objs.orientNote = "Finding the side with the least overhang...";
+      renderOrient();
+      try { now = (await api(`/api/slicer/orient?file_id=${encodeURIComponent(file.id)}`)).matrix; } catch (e) {
+        objs.orientNote = `Auto-orient failed: ${e.message}`; renderOrient(); return;
+      }
+      if (act === "auto") return saveOrient(now || IDENTITY3.slice(), "Auto: least overhang");
+    }
+    return saveOrient(mulM(turnM(act, 90), now || IDENTITY3), "Saved way up");
+  }
   function renderOrient() {
     const box = $("[data-orient]");
     if (!box) return;
     if (!isStl && !extraList().length) { box.innerHTML = ""; return; }
-    box.innerHTML = `<label class="check" title="Turns each STL so it prints with the least overhang (the way it lies in the file isn't always the way to print it). A print orientation saved on the model page always wins. Off: STLs print the way they lie in the file, or their saved print orientation.">
+    box.innerHTML = `${orientRow()}<label class="check" title="Turns each STL so it prints with the least overhang (the way it lies in the file isn't always the way to print it). A print orientation saved on the model page always wins. Off: STLs print the way they lie in the file, or their saved print orientation.">
       <input type="checkbox" data-auto-orient${objs.auto ? " checked" : ""}> Auto-orient STLs</label>`;
     box.querySelector("[data-auto-orient]").onchange = (e) => {
       objs.auto = e.target.checked;
@@ -925,7 +974,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       renderOrient();
       loadObjects(); // the pieces (and the preview) turn
     };
+    box.querySelectorAll("[data-orient-act]").forEach((b) => (b.onclick = () => orientAct(b.dataset.orientAct)));
   }
+  if (isStl) fetchOrient();
   function objectsChanged() {
     if (!objs.active) return;
     renderObjects(false);

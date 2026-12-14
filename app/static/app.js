@@ -1124,20 +1124,23 @@ async function modelPage(id) {
   const orientBar = document.getElementById("orient-bar");
   function renderOrientBar(note = "") {
     if (!current) { orientBar.innerHTML = ""; return; }
-    const saved = !isIdentity(orients[current.id]);
+    const o = orients[current.id];
+    const saved = !isIdentity(o), kept = !!o && isIdentity(o);  // kept: as the file lies, auto-orient off
     orientBar.innerHTML = `<span class="orient-label">Print orientation</span>
       <button class="small${laying ? "" : " ghost"}" data-orient="lay" aria-pressed="${laying}" title="Click a face of the model to put it down on the bed">Lay face flat</button>
       <button class="small ghost" data-orient="x" title="Tip it over a quarter turn (front to back)">Tip ↕</button>
       <button class="small ghost" data-orient="y" title="Tip it over a quarter turn (side to side)">Tip ↔</button>
       <button class="small ghost" data-orient="auto" title="Pick the side with the least overhang, the way auto-orient does when slicing">Auto</button>
-      ${saved ? `<button class="small ghost" data-orient="clear" title="Forget the saved orientation: the slicer auto-orients (or keeps the file's own if auto-orient is off)">As file</button>` : ""}
-      <small class="orient-note">${esc(note || (laying ? "Click the face that should go on the bed" : saved ? "Saved: slicing prints it this way" : "As in the file: slicing auto-orients it"))}</small>`;
+      <button class="small${kept ? "" : " ghost"}" data-orient="clear" aria-pressed="${kept}" title="Print it the way the file lies (auto-orient leaves it alone)">As file</button>
+      <small class="orient-note">${esc(note || (laying ? "Click the face that should go on the bed" : saved ? "Saved: slicing prints it this way"
+        : kept ? "Saved: slicing prints it the way the file lies" : "Not set: slicing auto-orients it (least overhang)"))}</small>`;
   }
   const partsEl = document.getElementById("parts");
   async function saveOrientation(matrix, note = "") {
     const f = current;
-    const m9 = isIdentity(matrix) ? null : matrix;
-    viewer.setOrientation(m9);
+    // The identity is saved too: "as the file lies", which auto-orient leaves alone.
+    const m9 = matrix ? (isIdentity(matrix) ? IDENTITY3.slice() : matrix) : null;
+    viewer.setOrientation(isIdentity(m9) ? null : m9);
     if (m9) orients[f.id] = m9; else delete orients[f.id];
     const orientDot = partsEl?.querySelector(`[data-part="${f.id}"] .part-orient`);
     if (orientDot) orientDot.hidden = !m9;
@@ -1161,7 +1164,7 @@ async function modelPage(id) {
     viewer.setPicking(false);
     if (act === "x") return saveOrientation(mulM(turnM("x", 90), now));
     if (act === "y") return saveOrientation(mulM(turnM("y", 90), now));
-    if (act === "clear") return saveOrientation(null);
+    if (act === "clear") return saveOrientation(IDENTITY3.slice(), "Saved: slicing prints it the way the file lies");
     if (act === "auto") {
       const f = current;
       renderOrientBar("Finding the side with the least overhang...");
