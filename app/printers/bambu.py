@@ -52,6 +52,7 @@ PUSHALL_EVERY = 300.0  # the P1 series asks to be sparing with full reports
 RELINK_DOWN = 45.0  # down this long (paho didn't get back): start a fresh connection
 NEVER = float("-inf")  # time.monotonic() starts near 0 after a reboot
 AMS_PUSH_GAP = 10.0  # after a partial AMS/spool update, ask for a full report (at most this often)
+AMS_SETTLE = 8.0  # after asking for that full report, trays count as unsettled this long
 QUIET_PROBE = 60.0  # connected but silent this long: ask for a full report
 QUIET_RELINK = 120.0  # still silent: the connection is dead, start a fresh one
 SNAPSHOT_CACHE = 2.0
@@ -505,6 +506,10 @@ class BambuPrinter(Printer):
         with self._report_lock:
             report = json.loads(json.dumps(self._report))
         st = self.parse(report)
+        # A partial AMS update replaces the tray list with just the trays (and
+        # fields) it names, so until the full report is back a loaded tray can
+        # look empty. Say so, so nothing acts on it.
+        st.heads_settled = not self._ams_dirty and time.monotonic() - self._ams_push_at > AMS_SETTLE
         self._track_job(report, st)
         return st
 

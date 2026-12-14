@@ -64,6 +64,9 @@ class Status:
     problem: dict | None = None  # why it stopped, explained (see errors.py)
     blockers: list[dict] = field(default_factory=list)  # what will stop Resume working, and other live printer warnings
     updated_at: float = 0.0
+    # False while the printer has sent only part of its spool/AMS report and the
+    # rest is still on its way: toolheads may then show stale or blank trays.
+    heads_settled: bool = True
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -136,6 +139,9 @@ def same_value(a, b) -> bool:
 # Applied to what the pages and the print check see, never to the printer's own
 # report (spool sync compares against that).
 HEAD_FILLERS: list = []
+# Called with (printer_id) after every poll, on the printer's own thread (spool
+# sync follows swaps here, so it sees each report and not just page loads).
+STATUS_HOOKS: list = []
 
 
 def shown_heads(printer: "Printer") -> list[Toolhead]:
@@ -228,6 +234,12 @@ class Printer:
                     pass
         st.updated_at = time.time()
         self.status = st
+        if st.online:
+            for fn in STATUS_HOOKS:
+                try:
+                    fn(self.profile.id)
+                except Exception as exc:  # noqa: BLE001 - never break polling over this
+                    log.warning("status hook failed: %s", exc)
         self.cancel_info()  # notice the stop even while nobody has the page open
         return st
 
@@ -299,6 +311,8 @@ class Printer:
             if not ov:
                 continue
             if ov.get("seen") != sig:
+                if not st.heads_settled:
+                    continue  # half a report: wait for the rest before deciding
                 log.info("%s T%d changed on the printer; dropping hand-set colour", self.profile.name, t.index + 1)
                 del self._colors[str(t.index)]
                 changed = True

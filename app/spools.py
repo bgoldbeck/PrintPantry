@@ -83,6 +83,8 @@ def same_material(a: str, b: str) -> bool:
 
 BASE_TYPES = ("PETG", "PLA", "ABS", "ASA", "TPU", "PVA", "HIPS", "PET", "PA", "PC")
 PUSH_GRACE = 90.0  # seconds a pushed toolhead may change its report without shelving the spool
+SWAP_CONFIRM = 20.0  # a toolhead must report a different spool this long before ours goes back on the shelf
+SWAP_COLOR = 45.0  # colour distance that counts as a different spool (small drift doesn't)
 BUSY = ("printing", "starting")
 
 
@@ -115,6 +117,27 @@ def color_distance(a: str, b: str) -> float | None:
 
 def _sig(t) -> str:
     return f"{t.type}|{t.color}|{t.vendor}|{t.loaded}"
+
+
+def _same_spool(seen: str, t) -> bool:
+    """Is the toolhead still showing the spool it showed when ``seen`` was
+    recorded? Only a real change counts: the tray going empty, a different
+    material, or a clearly different colour. Brand text, a hand-set colour on
+    the Printers page and small colour drift don't."""
+    parts = (seen or "").split("|")
+    if len(parts) != 4:
+        return seen == _sig(t)
+    kind, color, _vendor, loaded = parts
+    was_empty = not kind or loaded == "False"
+    now_empty = not t.type or t.loaded is False
+    if was_empty or now_empty:
+        return was_empty and now_empty
+    if not same_material(kind, t.type):
+        return False
+    if getattr(t, "custom_color", False):
+        return True
+    dist = color_distance(color, t.color)
+    return dist is None or dist <= SWAP_COLOR
 
 
 class SpoolIn(BaseModel):
@@ -161,6 +184,7 @@ class Spools:
         self._db.commit()
         self._pushed: dict[tuple[str, int], float] = {}  # (printer, toolhead) -> grace deadline
         self._pending: dict[tuple[str, int], int] = {}  # waiting for a print to end: -> spool id
+        self._suspect: dict[tuple[str, int], float] = {}  # head showing another spool: -> since when
 
     # ------------------------------------------------------------ settings
     def settings(self) -> dict:
@@ -387,15 +411,23 @@ class Spools:
         if not self.hub:
             return
         for pid in list(self.hub.printers):
-            try:
-                self._sync_printer(pid)
-            except Exception as exc:  # noqa: BLE001 - never break a page over this
-                log.warning("spool sync for %s failed: %s", pid, exc)
+            self.sync_printer(pid)
+
+    def sync_printer(self, pid: str) -> None:
+        """Follow spool swaps on one printer (also run after each of its polls)."""
+        try:
+            self._sync_printer(pid)
+        except Exception as exc:  # noqa: BLE001 - never break a page or a poll over this
+            log.warning("spool sync for %s failed: %s", pid, exc)
 
     def _sync_printer(self, pid: str) -> None:
         heads = self._heads(pid)
         if not heads:
             return
+        p = self.hub.get(pid)
+        if not getattr(p.status, "heads_settled", True):
+            return  # half a report (Bambu AMS): trays may look empty for a moment
+        now = time.monotonic()
         with self._lock:
             changed = False
             rows = {r["toolhead"]: r for r in self._db.execute("SELECT * FROM spools WHERE printer = ?", (pid,))}
@@ -403,20 +435,31 @@ class Spools:
                 t = heads.get(idx)
                 if t is None:
                     continue
+                key = (pid, idx)
                 sig = _sig(t)
-                if r["seen"] is None:
+                if r["seen"] is None or (r["seen"] != sig and self._pushed.get(key, 0) > now):
+                    # Newly placed, or we just told the printer about this spool
+                    # (its new report is ours).
+                    self._suspect.pop(key, None)
                     self._db.execute("UPDATE spools SET seen = ? WHERE id = ?", (sig, r["id"]))
                     changed = True
-                elif r["seen"] != sig and self._pushed.get((pid, idx), 0) > time.monotonic():
-                    # We just told the printer about this spool; its new report is ours.
+                elif r["seen"].split("|")[0] == "" and t.type and t.loaded is not False and not r["seen"].startswith("off|"):
+                    # Placed by hand on an empty slot, then the filament went in.
+                    self._suspect.pop(key, None)
                     self._db.execute("UPDATE spools SET seen = ? WHERE id = ?", (sig, r["id"]))
                     changed = True
-                elif r["seen"] != sig:
+                elif _same_spool(r["seen"], t):
+                    self._suspect.pop(key, None)
+                elif now - self._suspect.setdefault(key, now) >= SWAP_CONFIRM:
+                    # A different spool (or none) for a while now, not just one odd report.
+                    self._suspect.pop(key, None)
                     log.info("%s T%d changed (%s -> %s); spool %s back on the shelf", pid, idx + 1, r["seen"], sig, r["id"])
                     self._db.execute("UPDATE spools SET printer = NULL, toolhead = NULL, seen = NULL, updated = ? WHERE id = ?",
                                      (time.time(), r["id"]))
                     rows[idx] = None
                     changed = True
+                else:
+                    rows[idx] = r  # still ours until the change holds
             free = [dict(r) for r in self._db.execute(
                 "SELECT * FROM spools WHERE printer IS NULL AND archived = 0 AND auto = 1 AND remaining_g > 0")]
             for idx, t in sorted(heads.items()):

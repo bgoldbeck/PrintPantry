@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 from app.printers.base import Status, Toolhead
+from app import spools as spools_mod
 from app.spools import AssignIn, SettingsIn, SpoolIn, Spools, WeighIn
 from app.store import Store
 
@@ -61,12 +62,61 @@ def test_auto_match_by_material_colour_brand(sp):
     assert sp.get(blue["id"])["toolhead"] == 2
 
 
-def test_swap_returns_spool_to_shelf(sp):
+def test_swap_returns_spool_to_shelf(sp, monkeypatch):
+    monkeypatch.setattr(spools_mod, "SWAP_CONFIRM", 0.0)
     red = add(sp, vendor="Snapmaker", material="PLA", color="#FF0000")
     assert sp.get(red["id"])["toolhead"] == 0
     sp.hub.printers["u1"].status.toolheads[0] = Toolhead(0, "PETG", "#FFFFFF", "Snapmaker", True)
     sp.sync()
     assert sp.get(red["id"])["printer"] is None
+
+
+def test_swap_must_hold_before_spool_leaves(sp, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(spools_mod.time, "monotonic", lambda: clock[0])
+    red = add(sp, vendor="Snapmaker", material="PLA", color="#FF0000")
+    heads = sp.hub.printers["u1"].status.toolheads
+    real = heads[0]
+    # One odd report (tray looks empty), then back to normal: the spool stays.
+    heads[0] = Toolhead(0, "", "", "", False)
+    sp.sync()
+    assert sp.get(red["id"])["toolhead"] == 0
+    clock[0] += 30
+    heads[0] = real
+    sp.sync()
+    clock[0] += 30
+    heads[0] = Toolhead(0, "", "", "", False)
+    sp.sync()
+    assert sp.get(red["id"])["toolhead"] == 0
+    # Empty for longer than SWAP_CONFIRM: really taken out.
+    clock[0] += spools_mod.SWAP_CONFIRM + 1
+    sp.sync()
+    assert sp.get(red["id"])["printer"] is None
+
+
+def test_noise_in_the_report_keeps_the_spool(sp, monkeypatch):
+    monkeypatch.setattr(spools_mod, "SWAP_CONFIRM", 0.0)
+    red = add(sp, vendor="Snapmaker", material="PLA", color="#FF0000")
+    heads = sp.hub.printers["u1"].status.toolheads
+    for t in (Toolhead(0, "PLA", "#FF0000", "", True),            # brand text missing
+              Toolhead(0, "PLA Basic", "#F01010", "Bambu", True),  # finer name, small colour drift
+              Toolhead(0, "PLA", "#00FFFF", "Snapmaker", True, custom_color=True)):  # colour set by hand
+        heads[0] = t
+        sp.sync()
+        assert sp.get(red["id"])["toolhead"] == 0, t
+    heads[0] = Toolhead(0, "PLA", "#0000FF", "Snapmaker", True)  # clearly another colour
+    sp.sync()
+    assert sp.get(red["id"])["printer"] is None
+
+
+def test_half_report_is_ignored(sp, monkeypatch):
+    monkeypatch.setattr(spools_mod, "SWAP_CONFIRM", 0.0)
+    red = add(sp, vendor="Snapmaker", material="PLA", color="#FF0000")
+    st = sp.hub.printers["u1"].status
+    st.heads_settled = False
+    st.toolheads[0] = Toolhead(0, "", "", "", False)
+    sp.sync()
+    assert sp.get(red["id"])["toolhead"] == 0
 
 
 def test_manual_assign_and_unassign_sticks(sp):

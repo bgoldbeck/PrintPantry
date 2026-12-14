@@ -988,6 +988,7 @@ def create_app(
     printers_api.EXTRA_CHECKS[:] = [spools.check_tools]
     from .printers import base as printers_base
     printers_base.HEAD_FILLERS[:] = [spools.fill_heads]
+    printers_base.STATUS_HOOKS[:] = [spools.sync_printer]
     app.include_router(spools_router(spools))
     history.on_finish(lambda rec: spools.on_print_finished(rec, history))
 

@@ -125,7 +125,7 @@ def test_hub_builds_bambu_from_env(tmp_path):
 
 def test_status_from_report(p1s):
     st = p1s.refresh()
-    assert st.online and st.state == "idle"
+    assert st.online and st.state == "idle" and st.heads_settled
     assert [t.name for t in st.temps] == ["Nozzle", "Bed"]
     assert st.light is False
     labels = [(t.index, t.label, t.type, t.loaded) for t in st.toolheads]
@@ -155,6 +155,7 @@ def test_spool_change_asks_for_a_full_report(p1s):
     p1s.fake.state = {"print": new}
     p1s.on_report({"print": {"ams": {"ams": [{"id": "0", "tray": [{"id": "3", "tray_type": "PETG"}]}]}}})
     st = p1s.refresh()
+    assert not st.heads_settled  # full report asked for; trays may be half-filled until it lands
     assert p1s.fake.sent.count(pushall) == before + 1
     a4 = next(t for t in st.toolheads if t.label == "A4")
     assert (a4.type, a4.color, a4.loaded) == ("PETG", "#0000FF", True)
