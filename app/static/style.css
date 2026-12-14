@@ -626,8 +626,22 @@ p.sub .tag-cloud { display: inline-flex; margin: 0 0 0 6px; vertical-align: midd
 .source-summary p { white-space: normal; font-size: .9rem; }
 /* ---------------------------------------------------------------- spools */
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.spools { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-bottom: 24px; }
-.spool { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; display: grid; gap: 10px; }
+.spools { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr)); gap: 12px; }
+.spool { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px; display: flex; flex-direction: column; min-width: 0; gap: 10px; }
+.spool-search { margin-left: auto; width: min(100%, 320px); padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; }
+.spool-group { margin: 0 0 22px; padding: 16px; background: color-mix(in srgb, var(--surface-2) 38%, var(--bg)); border: 1px solid var(--line); border-radius: var(--radius); }
+.spool-heading { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; margin-bottom: 12px; color: var(--ink-2); font-size: .9rem; }
+.spool-heading h2 { margin: 0; color: var(--ink); font-size: 1.2rem; }
+.spool-empty { color: var(--ink-2); font-size: .95rem; }
+.spool-info { min-width: 0; overflow-wrap: anywhere; }
+.spool-slot, .spool-tag { border-radius: 7px; padding: 4px 8px; background: var(--surface-2); }
+.spool-slot { margin-left: auto; color: var(--accent); }
+.spool-tag { align-self: flex-start; max-width: 100%; overflow-wrap: anywhere; font: 600 .95rem/1.3 ui-monospace, monospace; border: 1px dashed var(--ink-2); }
+.spool-group .file-actions { margin-top: auto; padding-top: 4px; }
+@media (max-width: 620px) {
+  .spool-search { order: 3; width: 100%; }
+  .spool-group { padding: 10px; }
+}
 .spool.low { border-color: #d9822b; }
 .spool.archived { opacity: .6; }
 .spool-head { display: flex; gap: 12px; align-items: center; }

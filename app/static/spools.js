@@ -108,7 +108,16 @@ export function costHtml(printerId, plate) {
 }
 
 // ---------------------------------------------------------------- page
-const where = (s) => (s.printer ? `${PRINTER_NAMES[s.printer] || s.printer} T${s.toolhead + 1}` : "On the shelf");
+const spoolName = (s) => [s.label, s.note].filter(Boolean).join(" · ");
+
+function spoolGroup(title, items, low, empty) {
+  const grams = items.reduce((sum, s) => sum + s.remaining_g, 0);
+  return `<section class="spool-group">
+    <div class="spool-heading"><h2>${esc(title)}</h2>
+      <span>${items.length} spool${items.length === 1 ? "" : "s"} · ${(grams / 1000).toFixed(2)} kg</span></div>
+    ${items.length ? `<div class="spools">${items.map((s) => spoolCard(s, low)).join("")}</div>` : `<div class="spool-empty">${empty}</div>`}
+  </section>`;
+}
 
 function spoolCard(s, low) {
   const pct = s.total_g ? Math.max(0, Math.min(100, (s.remaining_g / s.total_g) * 100)) : 0;
@@ -116,9 +125,11 @@ function spoolCard(s, low) {
   return `<div class="spool${s.low ? " low" : ""}${s.archived ? " archived" : ""}" data-id="${s.id}">
     <div class="spool-head">
       <i class="spool-dot" style="--c:${esc(s.color || "transparent")}"></i>
-      <div><div class="name">${esc(s.label)}</div>
-        <div class="meta">${s.name ? `${esc([s.vendor, s.material].filter(Boolean).join(" "))} · ` : ""}${esc(where(s))}</div></div>
+      <div class="spool-info"><div class="name">${esc(s.label)}</div>
+        ${s.name ? `<div class="meta">${esc([s.vendor, s.material].filter(Boolean).join(" "))}</div>` : ""}</div>
+      ${s.printer ? `<b class="spool-slot">T${s.toolhead + 1}</b>` : ""}
     </div>
+    ${s.note ? `<div class="spool-tag">${esc(s.note)}</div>` : ""}
     <div class="bar${s.low ? " low" : ""}"><i style="width:${pct}%"></i></div>
     <div class="spool-facts"><span><b>${Math.round(s.remaining_g)} g</b> of ${Math.round(s.total_g)} g</span><span>${price}</span></div>
     ${s.low ? `<div class="hint warn-text">Running low (under ${Math.round(low)} g)</div>` : ""}
@@ -131,26 +142,34 @@ function spoolCard(s, low) {
 
 export async function spoolsPage(view, printers) {
   document.title = "Spools · Print Pantry";
-  let showArchived = false;
+  let showArchived = false, query = "";
   async function paint() {
     const [data] = await Promise.all([api(`/api/spools?archived=${showArchived}`), loadPricing(true)]);
     const st = data.settings;
     const active = data.spools.filter((s) => !s.archived);
-    const loaded = active.filter((s) => s.printer);
+    const groups = new Map();
+    for (const p of printers || []) {
+      if (p.configured) groups.set(p.id, { name: p.name, items: [] });
+    }
+    for (const s of active) {
+      if (!s.printer) continue;
+      if (!groups.has(s.printer)) groups.set(s.printer, { name: PRINTER_NAMES[s.printer] || s.printer, items: [] });
+      groups.get(s.printer).items.push(s);
+    }
+    for (const group of groups.values()) group.items.sort((a, b) => a.toolhead - b.toolhead);
     const shelf = active.filter((s) => !s.printer);
     const archived = data.spools.filter((s) => s.archived);
     const left = active.reduce((a, s) => a + s.remaining_g, 0);
     const value = active.reduce((a, s) => a + (s.remaining_g / 1000) * s.price_per_kg, 0);
     view.innerHTML = `
       <div class="crumbs"><a href="#/">All categories</a></div>
-      <div class="page-head"><h1>Spools</h1><button data-add>Add spool</button></div>
-      <p class="sub">${active.length} spool${active.length === 1 ? "" : "s"} · ${(left / 1000).toFixed(2)} kg of filament worth about ${money(value)}.
-        Prints take their grams off the spool in the toolhead that printed them; weigh a spool now and then to correct it.</p>
+      <div class="page-head"><h1>Spools</h1>
+        <input class="spool-search" type="search" data-find aria-label="Find spools" placeholder="Find by label, material or printer" value="${esc(query)}">
+        <button data-add>Add spool</button></div>
+      <p class="sub">${active.length} spool${active.length === 1 ? "" : "s"} · ${(left / 1000).toFixed(2)} kg remaining · About ${money(value)} in filament</p>
       ${active.length ? "" : `<div class="notice">No spools yet. Press <strong>Add spool</strong> and enter how much filament is on it and what it cost.
         Spools on the U1 are matched to T1–T4 by the material, colour and brand the printer reads from the spool.</div>`}
-      ${loaded.length ? `<h2>On printers</h2><div class="spools">${loaded.map((s) => spoolCard(s, st.low_grams)).join("")}</div>` : ""}
-      ${shelf.length ? `<h2>On the shelf</h2><div class="spools">${shelf.map((s) => spoolCard(s, st.low_grams)).join("")}</div>` : ""}
-      ${showArchived && archived.length ? `<h2>Used up</h2><div class="spools">${archived.map((s) => spoolCard(s, st.low_grams)).join("")}</div>` : ""}
+      <div data-inventory></div>
       <p><button class="small ghost" data-archived>${showArchived ? "Hide used-up spools" : "Show used-up spools"}</button></p>
       <h2>Cost settings</h2>
       <form class="cost-settings" data-settings>
@@ -166,12 +185,30 @@ export async function spoolsPage(view, printers) {
       .filter((b) => !BRANDS.some((x) => x.toUpperCase() === b.toUpperCase())).sort();
     view.querySelector("[data-add]").onclick = () => editDialog(null, paint);
     view.querySelector("[data-archived]").onclick = () => { showArchived = !showArchived; paint(); };
-    view.querySelectorAll(".spool").forEach((el) => {
-      const s = byId[el.dataset.id];
-      el.querySelector("[data-weigh]").onclick = () => weighDialog(s, paint);
-      el.querySelector("[data-edit]").onclick = () => editDialog(s, paint);
-      el.querySelector("[data-place]").onclick = () => placeDialog(s, printers, paint);
-    });
+    const inventory = view.querySelector("[data-inventory]");
+    function renderInventory() {
+      const term = query.trim().toLowerCase();
+      const sections = [];
+      function add(title, items, empty) {
+        const matches = items.filter((s) => !term || [title, s.note, s.label, s.vendor, s.material, s.printer,
+          s.printer ? `T${s.toolhead + 1}` : ""].join(" ").toLowerCase().includes(term));
+        if (!term || matches.length) sections.push(spoolGroup(title, matches, st.low_grams, empty));
+      }
+      for (const group of groups.values()) add(group.name, group.items, "No spools loaded.");
+      add("Not loaded", shelf, "Spools you unload will appear here.");
+      if (showArchived && archived.length) add("Used up", archived);
+      inventory.innerHTML = sections.join("") || '<p class="notice">No matching spools. Try another label or material.</p>';
+    }
+    renderInventory();
+    view.querySelector("[data-find]").oninput = (e) => { query = e.target.value; renderInventory(); };
+    inventory.onclick = (e) => {
+      const card = e.target.closest(".spool");
+      if (!card) return;
+      const s = byId[card.dataset.id];
+      if (e.target.closest("[data-weigh]")) weighDialog(s, paint);
+      if (e.target.closest("[data-edit]")) editDialog(s, paint);
+      if (e.target.closest("[data-place]")) placeDialog(s, printers, paint);
+    };
     view.querySelector("[data-settings]").onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -210,6 +247,8 @@ function editDialog(s, done) {
         { required: true, placeholder: "e.g. PLA Glow, PEEK" })}</label>
       <label>Colour <input name="color" type="color" value="${esc(v.color || "#FFFFFF")}"></label>
       <label>Name <input name="name" value="${esc(v.name || "")}" placeholder="optional, e.g. Matte Black"></label>
+      <label>Spool label or note <input name="note" value="${esc(v.note)}" placeholder="e.g. X1A23" autocomplete="off">
+        <small>Write the same code on your spool to find it later.</small></label>
       <label>Filament on a full spool (g) <input name="total_g" type="number" min="1" step="1" value="${v.total_g}"></label>
       <label>Left now (g) <input name="remaining_g" type="number" min="0" step="1" value="${v.remaining_g ?? v.total_g}"></label>
       <label>Empty spool weighs (g) <input name="empty_g" type="number" min="0" step="1" value="${v.empty_g}"></label>
@@ -226,7 +265,7 @@ function editDialog(s, done) {
     e.preventDefault();
     const fd = new FormData(form);
     const body = {
-      vendor: fd.get("vendor"), material: fd.get("material"), color: fd.get("color"), name: fd.get("name"),
+      vendor: fd.get("vendor"), material: fd.get("material"), color: fd.get("color"), name: fd.get("name"), note: fd.get("note").trim(),
       total_g: Number(fd.get("total_g")), remaining_g: Number(fd.get("remaining_g")), empty_g: Number(fd.get("empty_g")),
       price: fd.get("price") === "" ? null : Number(fd.get("price")), auto: fd.get("auto") === "on",
     };
@@ -241,14 +280,14 @@ function editDialog(s, done) {
     dlg.close(); done();
   });
   dlg.querySelector("[data-delete]")?.addEventListener("click", async () => {
-    if (!confirm(`Delete ${s.label}? Its history stays, but the spool is gone.`)) return;
+    if (!confirm(`Delete ${spoolName(s)}? Its history stays, but the spool is gone.`)) return;
     await api(`/api/spools/${s.id}`, { method: "DELETE" });
     dlg.close(); done();
   });
 }
 
 function weighDialog(s, done) {
-  const dlg = dialog(`<h2>Weigh ${esc(s.label)}</h2>
+  const dlg = dialog(`<h2>Weigh ${esc(spoolName(s))}</h2>
     <p class="sub">Put the spool on a kitchen scale. The empty spool (${Math.round(s.empty_g)} g) is taken off for you.
       Print Pantry thinks about ${Math.round(s.remaining_g)} g are left.</p>
     <form method="dialog">
@@ -281,9 +320,9 @@ function placeDialog(s, printers, done) {
       opts.push(`<option value="${esc(p.id)}:${i}"${s.printer === p.id && s.toolhead === i ? " selected" : ""}>${esc(p.name)} T${i + 1}${what ? ` (${esc(what)})` : ""}</option>`);
     }
   }
-  const dlg = dialog(`<h2>Where is ${esc(s.label)}?</h2>
+  const dlg = dialog(`<h2>Where is ${esc(spoolName(s))}?</h2>
     <form method="dialog">
-      <label>Toolhead <select name="at"><option value="">On the shelf</option>${opts.join("")}</select></label>
+      <label>Toolhead <select name="at"><option value="">Not loaded (on the shelf)</option>${opts.join("")}</select></label>
       <p class="hint">Print Pantry moves it back to the shelf by itself when the printer reports a different spool there.</p>
       <div class="dialog-actions"><button type="button" class="ghost" data-close>Cancel</button><button>Save</button></div>
     </form>`);
