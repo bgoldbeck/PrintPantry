@@ -35,6 +35,15 @@ class Auth:
     def check_password(self, attempt: str) -> bool:
         return hmac.compare_digest(attempt.encode(), self.password.encode())
 
+    def check_api_token(self, header: str | None, token: str) -> bool:
+        """True when an ``Authorization: Bearer <token>`` header holds the API token."""
+        if not token or not header:
+            return False
+        scheme, _, value = header.partition(" ")
+        if scheme.lower() != "bearer" or not value.strip():
+            return False
+        return hmac.compare_digest(value.strip().encode(), token.encode())
+
     def _sign(self, payload: str) -> str:
         return hmac.new(self.secret, payload.encode(), hashlib.sha256).hexdigest()
 

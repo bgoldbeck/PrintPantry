@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, formats, toolpath
-from .auth import COOKIE, MAX_AGE, Auth, LoginLimiter, client_ip, is_https
+from .auth import COOKIE, MAX_AGE, Auth, LoginLimiter, client_ip, is_https, is_private
 from .calibration import CalibrationStore
 from .calibration import make_router as calibration_router
 from .config import Settings
@@ -236,6 +236,15 @@ def create_app(
             if urlsplit(origin).netloc.lower() != host.lower():
                 return JSONResponse({"detail": "cross-site request refused"}, status_code=403)
         is_open = path in open_exact or path.startswith(open_prefixes)
+        bearer = request.headers.get("authorization")
+        if bearer and path.startswith("/api/"):
+            # API token (scripts, Claude): home network only, never through the
+            # internet proxy, and a wrong token is refused outright.
+            ip = client_ip(peer(request), request.headers)
+            if not (is_private(ip) and auth.check_api_token(bearer, settings.api_token)):
+                log.warning("API token refused for %s %s", ip, path)
+                return JSONResponse({"detail": "invalid API token"}, status_code=401)
+            return await call_next(request)
         if auth.enabled and not is_open and not auth.valid(request.cookies.get(COOKIE)):
             if path.startswith("/api/"):
                 return JSONResponse({"detail": "login required"}, status_code=401)

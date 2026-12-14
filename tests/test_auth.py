@@ -78,3 +78,42 @@ def test_cross_site_post_refused(tmp_path):
         assert r.status_code == 403
         r = c.post("/api/rescan", headers={"origin": "http://testserver"})
         assert r.status_code != 403
+
+
+def token_client(tmp_path, client=("192.168.1.20", 5000), token="tok-123"):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    settings = Settings(library=lib, data=tmp_path / "d", password="correct horse",
+                        api_token=token, scan_interval=0)
+    return TestClient(create_app(settings, background_scan=False), client=client)
+
+
+def test_api_token_works_from_home_network(tmp_path):
+    with token_client(tmp_path) as c:
+        assert c.get("/api/library", headers={"Authorization": "Bearer tok-123"}).status_code == 200
+        assert c.get("/api/library", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert c.get("/api/library", headers={"Authorization": "Basic tok-123"}).status_code == 401
+        assert c.get("/api/library").status_code == 401
+
+
+def test_api_token_refused_from_internet(tmp_path):
+    with token_client(tmp_path, client=("44.1.2.9", 5000)) as c:
+        assert c.get("/api/library", headers={"Authorization": "Bearer tok-123"}).status_code == 401
+    # through the HTTPS proxy, the real client address counts
+    with TestClient(c.app, client=("172.18.0.1", 5000)) as p:
+        h = {"Authorization": "Bearer tok-123", "x-real-ip": "8.8.8.8"}
+        assert p.get("/api/library", headers=h).status_code == 401
+        h["x-real-ip"] = "192.168.1.20"
+        assert p.get("/api/library", headers=h).status_code == 200
+
+
+def test_api_token_off_when_unset(tmp_path):
+    with token_client(tmp_path, token="") as c:
+        assert c.get("/api/library", headers={"Authorization": "Bearer "}).status_code == 401
+        assert c.get("/api/library", headers={"Authorization": "Bearer x"}).status_code == 401
+
+
+def test_api_token_only_for_api_paths(tmp_path):
+    with token_client(tmp_path) as c:
+        r = c.get("/", headers={"Authorization": "Bearer tok-123"}, follow_redirects=False)
+        assert r.status_code == 303

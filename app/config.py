@@ -53,6 +53,9 @@ class Settings:
     library: Path = field(default_factory=lambda: _env_path("PP_LIBRARY", "/library"))
     data: Path = field(default_factory=lambda: _env_path("PP_DATA", "/data"))
     password: str = field(default_factory=lambda: os.environ.get("PP_PASSWORD", ""))
+    # Token for scripts and Claude (Authorization: Bearer ...). Works only from
+    # the home network; empty turns token access off.
+    api_token: str = field(default_factory=lambda: os.environ.get("PP_API_TOKEN", ""))
     scan_interval: int = field(
         default_factory=lambda: int(os.environ.get("PP_SCAN_INTERVAL", "300"))
     )

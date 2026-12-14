@@ -31,15 +31,28 @@ ensure_password() {
   fi
 }
 
+TOKEN_FILE="$ROOT/src/.pp_api_token"
+
+ensure_api_token() {
+  if [ ! -s "$TOKEN_FILE" ]; then
+    (umask 077; python3 -c "import secrets;print(secrets.token_urlsafe(32))" > "$TOKEN_FILE")
+    echo "Generated an API token (see: deploy-truenas.cmd apitoken)." >&2
+  fi
+}
+
 compose_json() {
   ensure_password
-  python3 - "$ROOT" "$1" "$PW_FILE" <<'PY'
+  ensure_api_token
+  python3 - "$ROOT" "$1" "$PW_FILE" "$TOKEN_FILE" <<'PY'
 import json, os, sys
-root, mode, pw_file = sys.argv[1], sys.argv[2], sys.argv[3]
+root, mode, pw_file, token_file = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 text = open(f"{root}/src/repo/deploy/truenas-compose.yaml").read().replace("/mnt/testpool/printpantry", root)
 # The password lives only on the NAS (src/.pp_password), never in the repo.
 password = open(pw_file).read().strip()
 text = text.replace('PP_PASSWORD: ""', "PP_PASSWORD: " + json.dumps(password))
+# Same for the API token scripts and Claude use (Authorization: Bearer ...).
+token = open(token_file).read().strip()
+text = text.replace('PP_API_TOKEN: ""', "PP_API_TOKEN: " + json.dumps(token))
 # The P1S's address, serial and LAN access code live only on the NAS too
 # (src/.pp_p1s: HOST=..., SERIAL=..., ACCESS_CODE=... one per line).
 p1s = {}
@@ -214,6 +227,24 @@ case "${1:-update}" in
     fi
     echo "Login password: $(cat "$PW_FILE")"
     ;;
+  apitoken)
+    # Print the API token (for scripts\get-api-token.cmd), or make a new one:
+    #   truenas.sh apitoken new
+    # Only the token goes to stdout; everything else to stderr.
+    if [ "${2:-}" = "new" ]; then
+      {
+        rm -f "$TOKEN_FILE"
+        ensure_api_token
+        echo "New API token; restarting the app..."
+        remember_images
+        quiet midclt call -j app.update "$APP" "$(compose_json update)"
+        wait_healthy
+        prune_images
+      } >&2
+    fi
+    ensure_api_token
+    cat "$TOKEN_FILE"
+    ;;
   perms)
     # Let the app (apps group) write into folders synced in from Windows.
     fix_library_perms
@@ -223,5 +254,5 @@ case "${1:-update}" in
     prune_images
     ;;
   *)
-    echo "usage: truenas.sh setup|update|https|password [new]|perms|prune"; exit 2 ;;
+    echo "usage: truenas.sh setup|update|https|password [new]|apitoken [new]|perms|prune"; exit 2 ;;
 esac

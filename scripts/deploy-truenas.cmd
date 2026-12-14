@@ -5,6 +5,7 @@ rem   scripts\deploy-truenas.cmd          update to the latest main
 rem   scripts\deploy-truenas.cmd setup    first install: datasets, checkout, app
 rem   scripts\deploy-truenas.cmd password         show the login password
 rem   scripts\deploy-truenas.cmd password NEW     change it
+rem   scripts\get-api-token.cmd                   save the API token for Claude/scripts
 setlocal
 call "%~dp0_config.cmd" nodocker || exit /b 1
 set "MODE=%~1"
