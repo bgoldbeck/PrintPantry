@@ -284,3 +284,39 @@ def u1_thread_wait(u1, timeout=5.0):
     end = time.time() + timeout
     while u1.calibration_running and time.time() < end:
         time.sleep(0.02)
+
+
+def test_p1_sequence_and_explicit_override(calib, tmp_path):
+    from app.calibration import CalibrationStore
+
+    c, slicer, _, _ = calib
+    store = CalibrationStore(tmp_path / "data" / "calibration.json")
+    job = dict(printer="p1s", toolhead=3, machine="Bambu Lab P1S 0.4 nozzle",
+               process="Standard", filament="PETG")
+    url = "/api/calibration/flow/jobs"
+    assert c.post(url, json=job).status_code == 409
+    assert c.post(url, json={**job, "skip_order": True}).status_code == 200
+    assert c.post(url, json={**job, "test": "temperature"}).status_code == 200
+
+    def pick(kind, value, **kw):
+        test = {**job, "id": str(value), "test": kind, **kw, "label": kind,
+                "blocks": [{"name": "win", "label": str(value), "flow": value}]}
+        store.add_test(test)
+        res = c.post("/api/calibration/flow/pick", json={"test_id": test["id"], "block": "win"})
+        assert res.status_code == 200
+
+    pick("temperature", 250)
+    assert c.post(url, json=job).status_code == 409
+    assert c.post(url, json={**job, "test": "pressure"}).status_code == 200
+    assert slicer.calls[-1][2]["json"]["nozzle_temp"] == 250
+    pick("pressure", 0.0, nozzle_temp=250)
+    assert not store.read()["flow"]
+    assert c.post(url, json=job).status_code == 200
+    assert slicer.calls[-1][2]["json"]["pressure_k"] == 0
+    assert c.post(url, json={**job, "toolhead": 4}).status_code == 409
+    assert c.post(url, json={**job, "filament": "PLA"}).status_code == 409
+    assert c.post(url, json={**job, "nozzle_temp": 245}).status_code == 409
+    pick("temperature", 245)
+    assert c.post(url, json=job).status_code == 409
+    seq, = c.get("/api/calibration").json()["sequences"]
+    assert seq["temperature"] == 245 and "pressure" not in seq

@@ -41,6 +41,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import calibration as C
+import filament_tests as FT
 import layout as L
 import objects as O
 import orient as OR
@@ -658,7 +659,7 @@ def submit_flow(body: dict) -> Job:
     printer = PRINTERS.get(str(body.get("printer", "")))
     if not printer:
         raise BadRequest("Unknown printer")
-    test = C.FLOW_TESTS.get(str(body.get("test") or "yolo"))
+    test = (C.FLOW_TESTS | PATTERNS).get(str(body.get("test") or "yolo"))
     if not test:
         raise BadRequest("Unknown flow test")
     try:
@@ -675,7 +676,9 @@ def submit_flow(body: dict) -> Job:
         base = _float(base)
         if not 0.5 <= base <= 1.5:
             raise BadRequest("The starting flow ratio must be between 0.5 and 1.5")
-    if not flow_test_file(test).is_file():
+    if test.id in PATTERNS and printer.id != "p1s":
+        raise BadRequest("Temperature and pressure tests currently support the P1S")
+    if test.id not in PATTERNS and not flow_test_file(test).is_file():
         raise BadRequest(f"The slicer has no {test.file} test model")
     bed_temp = body.get("bed_temp")
     temps = []
@@ -691,7 +694,9 @@ def submit_flow(body: dict) -> Job:
         bed_type=str(body.get("bed_type", "")),
         temps=temps,
         calib={"kind": "flow", "test": test.id, "label": label, "linear": test.linear, "toolhead": toolhead,
-               "filament": filament, "type": "", "base": base, "blocks": []},
+               "filament": filament, "type": "", "base": base, "blocks": [],
+               "temp_start": body.get("temp_start"), "nozzle_temp": body.get("nozzle_temp"),
+               "pressure_k": body.get("pressure_k")},
     )
     return queue_job(job)
 
@@ -1069,6 +1074,14 @@ CALIB_KEEP = 12  # test prints kept per printer
 ARRANGE = ["--arrange", "0", "--orient", "0"]  # keep OrcaSlicer's layout (centred by build_flow_project)
 
 
+PATTERNS = {
+    "temperature": C.FlowTest("temperature", "Temperature tower", "", False,
+                              "Five sections, hottest at the bottom. Compare bridges and stringing."),
+    "pressure": C.FlowTest("pressure", "Pressure advance", "", False,
+                           "Eleven lines, front to back. Look for even width as speed changes."),
+}
+
+
 def flow_test_file(test: C.FlowTest) -> Path:
     return PROFILES.parent / "calib" / "filament_flow" / test.file
 
@@ -1086,7 +1099,8 @@ def run_flow_job(job: Job) -> None:
     slices it after the objects are moved to the toolhead.
     """
     printer = PRINTERS[job.printer]
-    test = C.FLOW_TESTS[job.calib["test"]]
+    test = (C.FLOW_TESTS | PATTERNS)[job.calib["test"]]
+    pattern = test.id in PATTERNS
     toolhead = int(job.calib.get("toolhead") or 1)
     slot = toolhead if printer.output == "gcode" else 1  # the P1S maps AMS slots when printing
     filament = job.filaments[0]
@@ -1100,20 +1114,53 @@ def run_flow_job(job: Job) -> None:
         machine = _load(work / "machine.json")
         process = _load(work / "process.json")
         fil = _load(work / "filament_1.json")
-        blocks = C.build_flow_project(flow_test_file(test), work / "input.3mf", test, 1,
-                                      center=C.bed_center(machine))
+        if pattern:
+            if _float(machine.get("nozzle_diameter")) != .4 or printer.id != "p1s":
+                raise ValueError("Select a P1S 0.4 mm preset for this test")
+            mesh = FT.model(test.id, work, R.OPENSCAD, R.tool_env())
+            if not O.plate_3mf([mesh], {}, work / "input.3mf", bed={"area": (0, 0, 256, 256)}):
+                raise ValueError("Unable to center test")
+        else:
+            blocks = C.build_flow_project(flow_test_file(test), work / "input.3mf", test, 1,
+                                          center=C.bed_center(machine))
         nozzle = _float(machine.get("nozzle_diameter"), 0.4) or 0.4
         base = job.calib.get("base") or _float(fil.get("filament_flow_ratio"), 1.0) or 1.0
         job.calib["base"] = round(base, 4)
         job.calib["type"] = str(_first(fil.get("filament_type", "")) or "")
-        job.calib["blocks"] = [{**b, "flow": round(base * b["ratio"], 4)} for b in blocks]
-        process.update(C.process_overrides(process, nozzle))
-        process.update(C.speeds(nozzle, _float(process["layer_height"]), _float(fil.get("filament_max_volumetric_speed")),
-                                process, coarse=not test.linear))
+        temp = job.calib.get("nozzle_temp")
+        if test.id == "temperature":
+            temp = job.calib.get("temp_start") or (255 if job.calib["type"].upper() == "PETG" else 230)
+        if temp is not None:
+            low = max(190, _temp(fil, "nozzle_temperature_range_low"))
+            high = min(260, _temp(fil, "nozzle_temperature_range_high") or 260)
+            floor = low + (20 if test.id == "temperature" else 0)
+            if type(temp) is not int or not floor <= temp <= high:
+                raise ValueError(f"Choose a nozzle setting from {floor} to {high} °C for this filament and test")
+        job.calib["nozzle_temp"] = temp or _temp(fil, "nozzle_temperature")
+        if pattern:
+            job.calib["blocks"] = FT.levels(test.id, temp)
+            process.update(layer_height="0.2", initial_layer_print_height="0.2", brim_type="no_brim",
+                           skirt_loops="0", enable_support="0", print_sequence="by layer", wall_loops="2",
+                           wall_generator="arachne", initial_layer_line_width="0.45", elephant_foot_compensation="0",
+                           spiral_mode="0", ironing_type="no ironing", enable_prime_tower="0")
+        else:
+            job.calib["blocks"] = [{**b, "flow": round(base * b["ratio"], 4)} for b in blocks]
+            process.update(C.process_overrides(process, nozzle))
+            process.update(C.speeds(nozzle, _float(process["layer_height"]), _float(fil.get("filament_max_volumetric_speed")),
+                                    process, coarse=not test.linear))
         write_json(work / "process.json", process)
         for i in range(len(job.filaments)):
             f = _load(work / f"filament_{i + 1}.json")
             f["filament_flow_ratio"] = [f"{base:g}"]
+            if temp is not None:
+                f["nozzle_temperature"] = [str(temp)]
+                f["nozzle_temperature_initial_layer"] = [str(temp)]
+            k = job.calib.get("pressure_k")
+            if k is not None and not pattern and printer.id == "p1s":
+                if not isinstance(k, (int, float)) or not 0 <= k <= .05:
+                    raise ValueError("Invalid pressure calibration")
+                f["enable_pressure_advance"] = ["1"]
+                f["pressure_advance"] = [f"{k:g}"]
             write_json(work / f"filament_{i + 1}.json", f)
         job.log += f"flow test {test.file}, T{toolhead}, {filament} starting from flow ratio {base:g}\n"
 
@@ -1146,6 +1193,9 @@ def run_flow_job(job: Job) -> None:
         produced = out / ("result.gcode.3mf" if printer.output == "gcode.3mf" else "plate_1.gcode")
         if not produced.is_file():
             raise RuntimeError("The slicer finished but wrote no file")
+        if pattern:
+            FT.finish(produced, test.id, job.calib["blocks"], _float(fil.get("filament_max_volumetric_speed")),
+                      _float(fil.get("pressure_advance"), .02))
         safe = re.sub(r"[^A-Za-z0-9]+", "-", filament).strip("-")[:40] or "filament"
         name = f"flow-{test.id}-T{toolhead}-{safe}-{job.id}_{printer.tag}.{printer.output}"
         job.outputs = [publish_calibration(printer, produced, name)]
@@ -1341,8 +1391,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, job.to_json()) if job else self._send(404, {"detail": "No such job"})
             if method == "GET" and url.path == "/calibration/flow":
                 return self._send(200, {"tests": [
-                    {"id": t.id, "label": t.label, "hint": t.hint, "available": flow_test_file(t).is_file()}
-                    for t in C.FLOW_TESTS.values()]})
+                    {"id": t.id, "label": t.label, "hint": t.hint, "available": t.id in PATTERNS or flow_test_file(t).is_file()}
+                    for t in (C.FLOW_TESTS | PATTERNS).values()]})
             if method == "POST" and url.path == "/objects":
                 return self._send(200, list_objects(self._body()))
             if method == "POST" and url.path == "/objects/mesh":

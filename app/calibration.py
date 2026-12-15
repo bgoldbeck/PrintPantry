@@ -46,6 +46,9 @@ class FlowTestRequest(BaseModel):
     bed_type: str = ""
     bed_temp: int | None = Field(default=None, ge=1, le=100, strict=True)
     test: str = "yolo"
+    skip_order: bool = False
+    nozzle_temp: int | None = Field(default=None, ge=190, le=260, strict=True)
+    temp_start: int | None = Field(default=None, ge=210, le=260, strict=True)
     use_saved: bool = True  # start from the saved ratio for this filament, if any
 
 
@@ -55,6 +58,7 @@ class FlowPrintRequest(BaseModel):
 
 
 class FlowPick(BaseModel):
+    skip_order: bool = False
     test_id: str
     block: str  # block name, e.g. "flowrate_m0.01"
 
@@ -67,6 +71,26 @@ class FlowManual(BaseModel):
 
 def key(printer: str, filament: str) -> str:
     return f"{printer}|{filament}"
+
+
+def scope(t):
+    return {k: t.get(k) for k in ("printer", "machine", "toolhead", "filament")}
+
+
+def sequence_id(t):
+    return json.dumps(scope(t), sort_keys=True)
+
+
+def order_warning(t, seq):
+    if t["printer"] != "p1s" or "0.4" not in (t.get("machine") or "") or t["test"] == "temperature":
+        return ""
+    if not seq.get("temperature"):
+        return "Run the temperature tower first to choose a nozzle temperature."
+    if t.get("nozzle_temp") and t["nozzle_temp"] != seq["temperature"]:
+        return f"This test differs from the selected {seq['temperature']} °C. Check the temperature first."
+    if t["test"] != "pressure" and (seq.get("pressure") is None or t.get("pressure_k") != seq["pressure"]):
+        return "Run pressure advance first and slice the blocks with the selected K."
+    return ""
 
 
 class CalibrationStore:
@@ -83,6 +107,7 @@ class CalibrationStore:
             data = {}
         data.setdefault("flow", {})
         data.setdefault("tests", [])
+        data.setdefault("sequences", {})
         return data
 
     def write(self, data: dict) -> None:
@@ -111,6 +136,9 @@ class CalibrationStore:
         with self.lock:
             data = self.read()
             data["flow"].pop(key(printer, filament), None)
+            for seq in data["sequences"].values():
+                if seq["printer"] == printer and seq["filament"] == filament:
+                    seq.pop("flow", None)
             self.write(data)
 
     def add_test(self, test: dict) -> dict:
@@ -134,6 +162,19 @@ class CalibrationStore:
                     return t
         raise HTTPException(404, "No such flow test")
 
+    def record_step(self, t, value):
+        with self.lock:
+            data = self.read()
+            seq = data["sequences"].setdefault(sequence_id(t), scope(t))
+            step = t["test"] if t["test"] in ("temperature", "pressure") else "flow"
+            if step == "temperature" and seq.get(step) != value:
+                seq.pop("pressure", None)
+                seq.pop("flow", None)
+            if step == "pressure" and seq.get(step) != value:
+                seq.pop("flow", None)
+            seq[step] = value
+            self.write(data)
+
     def drop_test(self, test_id: str) -> None:
         with self.lock:
             data = self.read()
@@ -154,7 +195,12 @@ def test_from_job(job: dict) -> dict:
     linear = bool(calib.get("linear", True))
     blocks = [{"name": b["name"], "ratio": b["ratio"], "flow": b["flow"], "label": block_label(b["ratio"], linear)}
               for b in calib.get("blocks", [])]
+    if calib.get("test") in ("temperature", "pressure"):
+        blocks = calib["blocks"]
     return {
+        "machine": job.get("machine", ""),
+        "nozzle_temp": calib.get("nozzle_temp"),
+        "pressure_k": calib.get("pressure_k"),
         "id": job["id"],
         "printer": job["printer"],
         "toolhead": calib.get("toolhead", 1),
@@ -215,7 +261,12 @@ def make_router(store: CalibrationStore, slicer, hub, library: Path, starting: d
                 available = any(t.get("available") for t in tests)
             except HTTPException as exc:
                 log.info("slicer has no calibration support: %s", exc.detail)
-        return {"flow": flow, "tests": data["tests"], "flow_tests": tests, "slicer": available}
+        for t in data["tests"]:
+            t["order_warning"] = order_warning(t, data["sequences"].get(sequence_id(t), {}))
+            if t.get("printer") == "p1s" and not t.get("machine"):
+                t["order_warning"] = "This older test has no recorded calibration sequence."
+        return {"flow": flow, "tests": data["tests"], "flow_tests": tests, "slicer": available,
+                "sequences": list(data["sequences"].values())}
 
     @router.get("/flow/options")
     def options(printer: str = "u1"):
@@ -224,7 +275,15 @@ def make_router(store: CalibrationStore, slicer, hub, library: Path, starting: d
 
     @router.post("/flow/jobs")
     def start(req: FlowTestRequest):
-        body = req.model_dump(exclude={"use_saved"})
+        body = req.model_dump(exclude={"use_saved", "skip_order"})
+        if req.printer == "p1s" and "0.4" in req.machine and req.test != "temperature":
+            seq = store.read()["sequences"].get(sequence_id(body), {})
+            body["nozzle_temp"] = req.nozzle_temp or seq.get("temperature")
+            if body["nozzle_temp"] == seq.get("temperature") and req.test != "pressure":
+                body["pressure_k"] = seq.get("pressure")
+            warning = order_warning(body, seq)
+            if warning and not req.skip_order:
+                raise HTTPException(409, warning)
         body["flow_ratio"] = store.flow_ratios(req.printer).get(req.filament) if req.use_saved else None
         job = slicer.call("POST", "/calibration/flow", json=body)
         log.info("flow test %s: %s on %s T%d", job.get("id"), req.filament, req.printer, req.toolhead)
@@ -249,7 +308,11 @@ def make_router(store: CalibrationStore, slicer, hub, library: Path, starting: d
         if p.configured:
             p.refresh()
         fil = SimpleNamespace(slot=t["toolhead"], type=t.get("type", ""), color="", grams=None)
-        return {**preflight(p, None, [fil]), "printer": p.to_json(), "test": t}
+        pre = preflight(p, None, [fil])
+        warning = order_warning(t, store.read()["sequences"].get(sequence_id(t), {}))
+        if warning:
+            pre["warnings"].append(warning)
+        return {**pre, "printer": p.to_json(), "test": t}
 
     @router.post("/flow/tests/{test_id}/print")
     def print_test(test_id: str, req: FlowPrintRequest):
@@ -268,6 +331,9 @@ def make_router(store: CalibrationStore, slicer, hub, library: Path, starting: d
                 p.refresh()
             fil = SimpleNamespace(slot=t["toolhead"], type=t.get("type", ""), color="", grams=None)
             pre = preflight(p, None, [fil])
+            warning = order_warning(t, store.read()["sequences"].get(sequence_id(t), {}))
+            if warning and not req.accept_warnings:
+                raise HTTPException(409, warning)
             if pre["blockers"]:
                 raise HTTPException(409, "; ".join(pre["blockers"]))
             if pre["warnings"] and not req.accept_warnings:
@@ -293,9 +359,17 @@ def make_router(store: CalibrationStore, slicer, hub, library: Path, starting: d
         block = next((b for b in t["blocks"] if b["name"] == req.block), None)
         if not block:
             raise HTTPException(400, "That block isn't on this test")
-        entry = store.save_ratio(t["printer"], t["filament"], block["flow"], test=t["label"], toolhead=t["toolhead"],
-                                 block=block["label"], base=t["base"], type=t.get("type", ""))
-        test = store.update_test(t["id"], picked=block["name"])
+        warning = order_warning(t, store.read()["sequences"].get(sequence_id(t), {}))
+        if warning and not req.skip_order:
+            raise HTTPException(409, warning)
+        if t["test"] in ("temperature", "pressure"):
+            entry = {"ratio": block["flow"]}
+        else:
+            entry = store.save_ratio(t["printer"], t["filament"], block["flow"], test=t["label"], toolhead=t["toolhead"],
+                                     block=block["label"], base=t["base"], type=t.get("type", ""))
+        if not warning and t["printer"] == "p1s" and "0.4" in t.get("machine", ""):
+            store.record_step(t, block["flow"])
+        test = store.update_test(t["id"], picked=block["name"], selected=block["label"], provisional=bool(warning))
         edge = block["name"] in (t["blocks"][0]["name"], t["blocks"][-1]["name"])
         return {"saved": entry, "test": test, "edge": edge}
 

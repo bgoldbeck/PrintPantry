@@ -64,7 +64,7 @@ export function calibrationHtml(p) {
     const busy = (c && c.state === "running") || !["idle", "complete", "cancelled"].includes(st.state);
     out += `<div class="calib-buttons"><span>Calibrate</span>${p.calibrations.map((x) =>
       `<button class="small ghost" data-calib="${esc(x.id)}"${busy ? " disabled" : ""} title="${esc(x.about)}">${esc(x.name)}</button>`).join("")}
-      <button class="small ghost" data-flow="${esc(p.id)}"${busy ? " disabled" : ""} title="Print a flow ratio test for a filament">Flow ratio</button></div>`;
+      <button class="small ghost" data-flow="${esc(p.id)}"${busy ? " disabled" : ""} title="Calibrate a filament">Filament tests</button></div>`;
   }
   return out;
 }
@@ -119,16 +119,20 @@ export async function flowSection(box, getPrinters) {
   const name = (id) => printers.find((p) => p.id === id)?.name || id;
   const open = st.tests.filter((t) => !t.picked && Date.now() / 1000 - t.created < 14 * 86400);
   box.innerHTML = `
-    <div class="flow-head"><h2>Filament flow ratio</h2>
-      ${st.slicer ? `<button data-new-flow>New flow test</button>` : ""}</div>
-    <p class="sub">Print a plate of blocks at different flow ratios, pick the one with the smoothest top,
-      and Print Pantry uses that ratio whenever you slice with that filament preset.</p>
+    <div class="flow-head"><h2>Filament calibration</h2>
+      ${st.slicer ? `<button data-new-flow>New test</button>` : ""}</div>
+    <p class="sub">P1S · 0.4 mm &nbsp; 1. Temperature → 2. Pressure advance → 3. Flow ratio.
+      <a href="#/wiki/f00d6735679f4bd082d782c183ce2d7f">How to read each test</a></p>
+    ${(st.sequences || []).map(s => `<p><strong>${esc(s.machine)} · A${s.toolhead} · ${esc(s.filament)}</strong><br>
+      ${s.temperature ? s.temperature + " °C" : "Temperature pending"} · ${s.pressure != null ? "K " + s.pressure : "Pressure pending"} ·
+      ${s.flow ? "Flow " + s.flow : "Flow pending"}</p>`).join("")}
     ${st.slicer ? "" : `<div class="notice warn">The slicer on the NAS isn't reachable, so flow tests can't be made right now.</div>`}
-    ${open.length ? `<h3>Waiting for your pick</h3><ul class="flow-tests">${open.map((t) => `
+    ${st.tests.filter(t => t.selected).slice(0,6).map(t => `<small style="display:block">${esc(t.filament)} · T${t.toolhead} · ${esc(t.label)} · ${esc(t.selected)}${t.provisional ? " (out of sequence)" : ""}</small>`).join("")}
+    ${open.length ? `<h3>Recent tests</h3><ul class="flow-tests">${open.map((t) => `
       <li data-test="${esc(t.id)}"><div><strong>${esc(t.filament)}</strong> · ${esc(name(t.printer))} T${t.toolhead} · ${esc(t.label)}
         <small>${t.printed ? `printed ${fmtAge(t.printed)}` : `made ${fmtAge(t.created)}, not printed yet`}</small></div>
         <div class="file-actions">${t.printed ? "" : `<button class="small ghost" data-print-test>Print</button>`}
-          <button class="small" data-pick>Pick best block</button>
+          ${t.printed ? '<button class="small" data-pick>Choose result</button>' : ""}
           <button class="small ghost" data-drop title="Remove from this list">✕</button></div></li>`).join("")}</ul>` : ""}
     ${st.flow.length ? `<h3>Saved flow ratios</h3><table class="flow-table"><thead><tr><th>Filament preset</th><th>Printer</th>
       <th>Flow ratio</th><th>From</th><th></th></tr></thead><tbody>${st.flow.map((f) => `
@@ -195,16 +199,15 @@ export async function flowWizard(printers, want, onChange) {
 
   function render() {
     const p = printers.find((x) => x.id === printerId) || { status: { toolheads: [] } };
-    const heads = p.status?.toolheads?.length ? p.status.toolheads
+    const heads = p.status?.toolheads?.length ? p.status.toolheads.filter(h => h.index < 16)
       : Array.from({ length: Math.min(4, o.printer.max_filaments) }, (_, i) => ({ index: i, type: "", color: "" }));
     const lastHere = last[printerId] || {};
     const machine = o.machines.some((m) => m.name === lastHere.machine) ? lastHere.machine : o.defaults.machine;
-    const tests = st.flow_tests.filter((t) => t.available);
+    const tests = st.flow_tests.filter(t => t.available && (printerId === "p1s" || !["temperature","pressure"].includes(t.id)));
     const testId = tests.some((t) => t.id === lastHere.test) ? lastHere.test : (tests[0]?.id || "yolo");
     d.dlg.innerHTML = `
-      <h2>Flow ratio test</h2>
-      <p class="sub" style="margin-bottom:12px">Slices a plate of blocks, each at a different flow ratio, for one filament
-        on one toolhead. After it prints, you pick the block with the smoothest top.</p>
+      <h2>Calibrate filament</h2>
+      <p class="sub">Keep the same spool, nozzle and plate between steps. Print one test at a time.</p>
       <label class="field"><span>Printer</span><select data-printer>${slicerPrinters.map((x) =>
         option(x.id, x.name + (x.can_print ? "" : " (slice only, not connected)"), x.id === printerId)).join("")}</select></label>
       <div class="field"><span>${printerId === "u1" ? "Toolhead" : "Slot"}</span><div class="tools pick-tools">${heads.map((t) =>
@@ -220,7 +223,8 @@ export async function flowWizard(printers, want, onChange) {
         <small>Applies to every layer of this test only. Leave blank for the preset.</small></label>
       <div class="field"><span>Test</span><div class="test-kinds">${tests.map((t) => `
         <label class="check"><input type="radio" name="kind" value="${esc(t.id)}"${t.id === testId ? " checked" : ""}>
-          <span>${esc(t.label)}<small>${esc(t.hint)}</small></span></label>`).join("")}</div></div>
+          <span>${esc(t.id === "temperature" ? "1 · Temperature tower" : t.id === "pressure" ? "2 · Pressure advance" : (printerId === "p1s" ? "3 · Flow ratio · " : "") + t.label)}<small>${esc(t.hint)}</small></span></label>`).join("")}</div></div>
+      <div data-plan></div>
       <div data-start></div>
       <div data-warn></div>
       <div data-progress></div>
@@ -255,6 +259,40 @@ export async function flowWizard(printers, want, onChange) {
         .find((n) => n && fils.some((f) => f.name === n));
       filSel.innerHTML = fils.map((f) => option(f.name, `${presetShort(f.name)}${f.user ? " (yours)" : ""}`, f.name === pick)).join("");
     }
+    function plan(recommend) {
+      const guided = printerId === "p1s" && machineSel.value.includes("0.4");
+      const seq = (st.sequences || []).find(s => s.printer === printerId && s.toolhead === head &&
+        s.machine === machineSel.value && s.filament === filSel.value) || {};
+      const next = !seq.temperature ? "temperature" : seq.pressure == null ? "pressure" : "yolo";
+      const names = {temperature:"1 · Temperature tower", pressure:"2 · Pressure advance", yolo:"3 · Flow ratio"};
+      const choices = [...d.dlg.querySelectorAll('[name="kind"]')];
+      for (const el of choices) {
+        el.closest("label").hidden = !guided && ["pressure","temperature"].includes(el.value);
+      }
+      if (recommend && (guided || choices.some(c => c.checked && c.closest("label").hidden))) {
+        const choice = choices.find(c => c.value === (guided ? next : "yolo") && !c.closest("label").hidden);
+        if (choice) choice.checked = true;
+      }
+      const kind = choices.find(c => c.checked)?.value;
+      if (!guided) { $("[data-plan]").innerHTML = ""; return; }
+      const tower = kind === "temperature";
+      const preset = o.filaments[machineSel.value]?.find(x => x.name === filSel.value);
+      const hot = preset?.type?.toUpperCase().includes("PETG") ? 255 : 230;
+      $("[data-plan]").innerHTML = `<div class="notice"><b>${seq.flow ? "Sequence complete" : "Next · " + names[next]}</b>
+        <p>${seq.temperature ? seq.temperature + " °C" : "Temperature"} → ${seq.pressure != null ? "K " + seq.pressure : "Pressure advance"} → ${seq.flow || "Flow ratio"}</p>
+        <label>${tower ? "Bottom section °C" : "Nozzle °C"} <input type="number" data-nozzle min="${tower ? 210 : 190}" max="260"
+        value="${tower ? hot : seq.temperature || ""}" placeholder="Preset" ${tower ? "required" : ""}></label>
+        <small>${tower ? "Five sections, each 5 °C cooler. Check the whole range against your spool." : "Saved results guide this calibration sequence. Flow ratios apply to the whole printer preset."}</small>
+        <div data-skip></div></div>`;
+      const warn = () => {
+        const val = $("[data-nozzle]").valueAsNumber;
+        const skip = !tower && (!seq.temperature || (val && val !== seq.temperature) || (kind !== "pressure" && seq.pressure == null));
+        $("[data-skip]").innerHTML = skip ? '<label class="check"><input type="checkbox" required data-override> Continue anyway with missing steps or a different temperature</label>' : "";
+      };
+      $("[data-nozzle]").oninput = warn;
+      warn();
+    }
+    d.dlg.querySelectorAll('[name="kind"]').forEach(el => el.onchange = () => plan(false));
     function update() {
       const fils = o.filaments[machineSel.value] || [];
       const f = fils.find((x) => x.name === filSel.value);
@@ -267,6 +305,7 @@ export async function flowWizard(printers, want, onChange) {
           ${saved ? `<label class="check"><input type="radio" name="from" value="saved" checked><span>Your saved flow ratio ${ratio(saved.ratio)}</span></label>` : ""}
           <label class="check"><input type="radio" name="from" value="preset"${saved ? "" : " checked"}><span>The preset's flow ratio ${ratio(f.flow)}</span></label>
         </div></div>` : "";
+      plan(true);
       const warn = [];
       const h = headInfo();
       if (h.loaded === false) warn.push(`T${head} looks empty. Load the filament before printing the test.`);
@@ -292,6 +331,10 @@ export async function flowWizard(printers, want, onChange) {
       const type = (headInfo().type || "").toUpperCase();
       const temp = $("[data-test-bed]");
       if (!temp.reportValidity()) return;
+      const nozzle = $("[data-nozzle]"), skip = $("[data-override]");
+      if ((nozzle && !nozzle.reportValidity()) || (skip && !skip.reportValidity())) return;
+      if (nozzle?.value) body[kind === "temperature" ? "temp_start" : "nozzle_temp"] = nozzle.valueAsNumber;
+      body.skip_order = !!skip?.checked;
       if (temp.value !== "") body.bed_temp = temp.valueAsNumber;
       last.printer = printerId;
       last[printerId] = { ...lastHere, machine: body.machine, process: body.process, bed_type: body.bed_type,
@@ -344,6 +387,12 @@ function sameMaterial(a, b) {
 }
 
 // ---------------------------------------------------------------- flow ratio: print the test
+function reading(test) {
+  if (test.test === "temperature") return "Read from bottom to top. Choose strong layers with minimal stringing and a clean bridge.";
+  if (test.test === "pressure") return "Count from the front toward the back. Choose the most even line through both speed changes.";
+  return "Pick the smoothest closed top surface. Avoid gaps between lines or raised ridges.";
+}
+
 export async function printTestDialog(test, onChange) {
   const d = openDialog("print-dialog");
   d.dlg.innerHTML = `<h2>Checking the printer...</h2>`;
@@ -354,9 +403,9 @@ export async function printTestDialog(test, onChange) {
   const row = chk.tools[0];
   const loaded = row?.loaded;
   d.dlg.innerHTML = `
-    <h2>Print the flow test on ${esc(p.name)}</h2>
+    <h2>Print test on ${esc(p.name)}</h2>
     <p class="sub" style="margin-bottom:12px"><strong>${esc(test.filament)}</strong> on T${test.toolhead} · ${esc(test.label)} ·
-      ${test.blocks.length} blocks from ${ratio(test.blocks[0]?.flow)} to ${ratio(test.blocks.at(-1)?.flow)}</p>
+      ${esc(reading(test))} ${test.nozzle_temp ? "Start at " + test.nozzle_temp + " °C" : ""}</p>
     ${camHtml(p)}
     ${chk.blockers.length ? `<div class="notice error"><strong>Can't start:</strong><ul>${chk.blockers.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div>` : ""}
     <table class="toolmap"><thead><tr><th>Tool</th><th>Test needs</th><th>Loaded now</th><th></th></tr></thead><tbody>
@@ -364,7 +413,7 @@ export async function printTestDialog(test, onChange) {
       <td>${loaded ? (loaded.loaded === false ? "<em>empty</em>" : `${dot(loaded.color)} ${esc(loaded.type)} <small>${esc(loaded.vendor)}</small>`) : "<em>unknown</em>"}</td>
       <td>${row?.ok === false ? "⚠" : "✓"}</td></tr></tbody></table>
     ${chk.warnings.length ? `<div class="notice warn"><ul>${chk.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>
-      <label class="check"><input type="checkbox" data-ack> I've checked the toolhead and want to print anyway</label>` : ""}
+      <label class="check"><input type="checkbox" data-ack> I reviewed the warnings and want to print anyway</label>` : ""}
     <label class="check"><input type="checkbox" data-bed> The bed is clear and the build plate is in place</label>
     <div class="dialog-actions"><button class="ghost" data-close>Later</button><button data-go disabled>Start print</button></div>`;
   startCam(d, p);
@@ -378,10 +427,8 @@ export async function printTestDialog(test, onChange) {
     go.textContent = "Sending...";
     try {
       await post(`/api/calibration/flow/tests/${test.id}/print`, { bed_clear: bed.checked, accept_warnings: !!ack?.checked });
-      d.dlg.innerHTML = `<h2>Printing the flow test</h2>
-        <p>When it's done, look at the tops of the blocks in good light. Pick the one whose top is smoothest:
-        no gaps between the lines (too little flow) and no ridges or rough, shiny bumps (too much).</p>
-        <p>Then press <b>Pick best block</b> under <b>Filament flow ratio</b> on this page.</p>
+      d.dlg.innerHTML = `<h2>Printing · ${esc(test.label)}</h2>
+        <p>${esc(reading(test))}</p><p>When finished, select Choose result under Filament calibration.</p>
         <div class="dialog-actions"><button data-close>OK</button></div>`;
       d.$("[data-close]").onclick = () => d.dlg.close();
       onChange?.();
@@ -397,16 +444,15 @@ export async function printTestDialog(test, onChange) {
 export function pickDialog(test, onChange) {
   const d = openDialog("print-dialog flow-pick");
   const blocks = [...test.blocks].sort((a, b) => a.ratio - b.ratio);
+  const pattern = ["pressure","temperature"].includes(test.test);
   d.dlg.innerHTML = `
-    <h2>Which block is smoothest?</h2>
-    <p class="sub" style="margin-bottom:12px"><strong>${esc(test.filament)}</strong> on T${test.toolhead} · ${esc(test.label)},
-      started from flow ratio ${ratio(test.base)}.</p>
-    <p>Each block has its number on top. Pick the one with the smoothest top surface. If two look equally good, pick
-      the one in between, or the lower number.</p>
-    <div class="blocks">${blocks.map((b) => `<button type="button" class="ghost" data-block="${esc(b.name)}" aria-pressed="false">
-      <b>${esc(b.label)}${test.linear ? "" : "%"}</b><small>${ratio(b.flow)}</small></button>`).join("")}</div>
+    <h2>${esc(test.label)}</h2><p>${esc(test.filament)} · T${test.toolhead}</p>
+    <p>${esc(reading(test))}</p>
+    <div class="blocks">${blocks.map((b,i) => `<button type="button" class="ghost" data-block="${esc(b.name)}" aria-pressed="false">
+      <b>${esc(b.label)}${test.linear || pattern ? "" : "%"}</b><small>${pattern ? "#" + (i+1) : ratio(b.flow)}</small></button>`).join("")}</div>
+    ${test.order_warning ? `<label class="check"><input type="checkbox" data-skip-pick required> ${esc(test.order_warning)} Save anyway</label>` : ""}
     <div data-msg></div>
-    <div class="dialog-actions"><button class="ghost" data-close>Cancel</button><button data-go disabled>Save flow ratio</button></div>`;
+    <div class="dialog-actions"><button class="ghost" data-close>Cancel</button><button data-go disabled>Save result</button></div>`;
   let chosen = null;
   const go = d.$("[data-go]");
   d.dlg.querySelectorAll("[data-block]").forEach((b) => (b.onclick = () => {
@@ -414,13 +460,23 @@ export function pickDialog(test, onChange) {
     d.dlg.querySelectorAll("[data-block]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     const blk = blocks.find((x) => x.name === chosen);
     go.disabled = false;
-    go.textContent = `Save ${ratio(blk.flow)}`;
+    go.textContent = `Save ${pattern ? blk.label : ratio(blk.flow)}`;
   }));
   d.$("[data-close]").onclick = () => d.dlg.close();
   go.onclick = async () => {
     go.disabled = true;
     try {
-      const res = await post("/api/calibration/flow/pick", { test_id: test.id, block: chosen });
+      const skip = d.$("[data-skip-pick]");
+      if (skip && !skip.reportValidity()) { go.disabled = false; return; }
+      const res = await post("/api/calibration/flow/pick", { test_id: test.id, block: chosen, skip_order: !!skip?.checked });
+      if (pattern) {
+        d.dlg.innerHTML = `<h2>Result recorded · ${esc(blocks.find(b => b.name === chosen).label)}</h2>
+          <p>Next · ${test.test === "temperature" ? "Pressure advance lines" : "Flow ratio blocks"}</p>
+          <button data-close>Done</button>`;
+        d.$("[data-close]").onclick = () => d.dlg.close();
+        onChange?.();
+        return;
+      }
       const next = res.edge
         ? `That block is at the end of the range, so the best ratio may lie further out. Run another test; it will start from ${ratio(res.saved.ratio)}.`
         : test.test === "yolo" ? "For a finer result, run the Fine test next; it starts from this ratio." : "";
