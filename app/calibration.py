@@ -35,6 +35,7 @@ log = logging.getLogger("printpantry.calibration")
 CALIB_DIR = ".calibration"
 KEEP_TESTS = 20
 KEEP_HISTORY = 10
+PRINT_MATCH_SLACK = 30  # a printer job starts this close to the "printed" stamp
 
 
 class FlowTestRequest(BaseModel):
@@ -232,7 +233,24 @@ def preset_file(filament: str, ratio: float) -> dict:
     }
 
 
-def make_router(store: CalibrationStore, slicer, hub, library: Path, starting: dict) -> APIRouter:
+def drop_failed_tests(store: CalibrationStore, history) -> list[str]:
+    """Drop printed, unpicked tests whose latest print failed or was cancelled:
+    there is no plate to pick a block from. A reprint started since counts."""
+    if history is None:
+        return []
+    dropped = []
+    for t in store.read()["tests"]:
+        if t.get("picked") or not t.get("printed") or not t.get("file"):
+            continue
+        status = history.latest_status(t["printer"], Path(t["file"]).name, t["printed"] - PRINT_MATCH_SLACK)
+        if status in ("failed", "cancelled"):
+            store.drop_test(t["id"])
+            dropped.append(t["id"])
+            log.info("flow test %s dropped: its print %s", t["id"], status)
+    return dropped
+
+
+def make_router(store: CalibrationStore, slicer, hub, library: Path, starting: dict, history=None) -> APIRouter:
     router = APIRouter(prefix="/api/calibration")
 
     def printer(pid: str):
@@ -252,6 +270,7 @@ def make_router(store: CalibrationStore, slicer, hub, library: Path, starting: d
 
     @router.get("")
     def overview():
+        drop_failed_tests(store, history)
         data = store.read()
         flow = sorted(data["flow"].values(), key=lambda v: -(v.get("at") or 0))
         tests, available = [], False

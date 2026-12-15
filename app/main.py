@@ -1004,7 +1004,7 @@ def create_app(
                                      hub=hub, on_start=history.record_start, orientation=orientations.get))
     from .temps import TempStore, make_router as temps_router
     app.include_router(temps_router(TempStore(settings.data / "temps.json"), slicer))
-    app.include_router(calibration_router(calib, slicer, hub, settings.library, hub.starting))
+    app.include_router(calibration_router(calib, slicer, hub, settings.library, hub.starting, history=history))
     # OpenSCAD / FreeCAD models are rendered by the slicer container too.
     app.include_router(parametric_router(slicer, resolve, scanner.scan, make_id, orientations, store))
     guides = Guides(settings.library, settings.data, store)

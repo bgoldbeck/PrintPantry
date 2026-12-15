@@ -320,3 +320,23 @@ def test_p1_sequence_and_explicit_override(calib, tmp_path):
     assert c.post(url, json=job).status_code == 409
     seq, = c.get("/api/calibration").json()["sequences"]
     assert seq["temperature"] == 245 and "pressure" not in seq
+
+
+def test_failed_flow_test_prints_leave_the_pick_list(calib):
+    c, _, _, _ = calib
+    job = c.post("/api/calibration/flow/jobs", json={"printer": "u1", "toolhead": 2, "machine": "m", "process": "p",
+                                                     "filament": "Snapmaker PLA @U1"}).json()
+    c.get(f"/api/calibration/flow/jobs/{job['id']}")
+    res = c.post("/api/calibration/flow/tests/f00d/print", json={"bed_clear": True, "accept_warnings": True})
+    printed = res.json()["test"]["printed"]
+    history = c.app.state.history
+    name = "flow-yolo-T2-PLA_U1.gcode"
+
+    # An older cancelled run of the same file doesn't count; a running one keeps the test.
+    history.upsert_job("u1", {"job_id": "old", "filename": name, "status": "cancelled", "start_time": printed - 600})
+    history.upsert_job("u1", {"job_id": "now", "filename": name, "status": "in_progress", "start_time": printed - 1})
+    assert [t["id"] for t in c.get("/api/calibration").json()["tests"]] == ["f00d"]
+
+    history.upsert_job("u1", {"job_id": "now", "filename": name, "status": "cancelled", "start_time": printed - 1,
+                              "end_time": printed + 60})
+    assert c.get("/api/calibration").json()["tests"] == []

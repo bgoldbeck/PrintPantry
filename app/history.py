@@ -264,6 +264,17 @@ class History:
             "prints": [self._row(r) for r in rows],
         }
 
+    def latest_status(self, printer_id: str, file: str, since: float) -> str | None:
+        """Status of the newest job of ``file`` on ``printer_id`` started at or
+        after ``since`` (None if there is none yet)."""
+        with self._lock:
+            r = self._db.execute(
+                "SELECT status FROM prints WHERE printer = ? AND file = ? AND COALESCE(started, created) >= ?"
+                " ORDER BY COALESCE(started, created) DESC, id DESC LIMIT 1",
+                (printer_id, file, since),
+            ).fetchone()
+        return r[0] if r else None
+
     def last_file(self, printer_id: str) -> dict | None:
         """The newest print on ``printer_id`` whose sliced file is still in the
         library, for the Printers page's "Reprint" button. Jobs started from
