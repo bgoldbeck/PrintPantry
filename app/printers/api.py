@@ -21,6 +21,11 @@ log = logging.getLogger("printpantry.printers")
 EXTRA_CHECKS: list = []
 
 
+class FeedRequest(BaseModel):
+    confirmed: bool
+    unload: bool
+
+
 class FilamentRequest(BaseModel):
     type: str
     vendor: str = ""
@@ -112,6 +117,8 @@ def preflight(printer, f, filaments=None, tool_map: dict[int, int] | None = None
         blockers.append(f"{name} is offline" + (f": {st.message}" if st.message else ""))
     elif st.state not in IDLE_STATES:
         blockers.append(f"{name} is {st.state}" + (f" ({st.message})" if st.message else ""))
+    elif st.ams_feed and st.ams_feed["busy"]:
+        blockers.append("Finish the AMS operation before printing.")
     elif printer.calibration_running:
         blockers.append(f"{name} is running {printer.calibrating['name']}")
     if f is None:
@@ -312,6 +319,22 @@ def make_router(hub: PrinterHub, resolve, on_start=None) -> APIRouter:
             raise HTTPException(400, str(exc)) from exc
         return p.to_json()
 
+    @router.post("/{printer_id}/ams/{index}")
+    def feed(printer_id: str, index: int, req: FeedRequest):
+        p = get(printer_id)
+        if not hasattr(p, "feed_ams") or not 0 <= index < 16 or not req.confirmed:
+            raise HTTPException(400, "Confirm a valid AMS tray first")
+        lock = starting[printer_id]
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "Printer busy")
+        try:
+            p.feed_ams(index, req.unload)
+            return p.to_json()
+        except PrinterError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        finally:
+            lock.release()
+
     @router.get("/{printer_id}/settings")
     def get_settings(printer_id: str):
         p = get(printer_id)
@@ -345,6 +368,8 @@ def make_router(hub: PrinterHub, resolve, on_start=None) -> APIRouter:
         if not lock.acquire(blocking=False):
             raise HTTPException(409, "A print is being sent to this printer")
         try:
+            if p.status.ams_feed and p.status.ams_feed["busy"]:
+                raise PrinterError("Finish the AMS operation first.")
             p.start_calibration(cid, req.params)
         except PrinterError as exc:
             raise HTTPException(409, str(exc)) from exc

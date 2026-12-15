@@ -8,7 +8,7 @@ Use this guide when a Bambu Lab P1S moves without depositing plastic, the filame
 If the screen says **External filament is missing**, check which Load button you used before taking the printer apart. The Load command on the P1S display expects the **external spool**. It cannot select one of the four AMS trays.
 
 1. Cancel an unintended external load on the printer. Wait for the printer to return to idle. Resolve any cutter or retraction error before retrying.
-2. With the toolhead fully assembled, open **Bambu Studio → Device → AMS**. Select the tray holding the intended spool, then click **Load**.
+2. With the toolhead fully assembled and the cutter moving freely, open **Print Pantry → Printers → Bambu P1S**. Check the tray colors and materials. If a tray is already active, unload it first. Choose **Load A3** for the third tray or **Load A4** for the fourth and confirm. Watch for the tray name and **Filament detected**. That sensor cannot verify flow through the nozzle. Stay with the printer and check for plastic during the purge.
 3. For a Print Pantry print, check the slot under **Print with** before starting. A3 is the third tray and A4 is the fourth. Check the material and color each time you change spools.
 
 [P1S loading walkthrough](https://nozzlenotes.com/articles/filament/how-to-change-filament-bambu-p1s)

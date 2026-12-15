@@ -391,6 +391,9 @@ class BambuPrinter(Printer):
         self._probe_at = NEVER
         self._ams_dirty = False
         self._ams_push_at = NEVER
+        self._feed_at = NEVER
+        self._feed_target = None
+        self._status_at = NEVER
         self._snap: tuple[bytes, float] | None = None
         self._snap_at = 0.0
         self._cam_lock = threading.Lock()
@@ -446,6 +449,8 @@ class BambuPrinter(Printer):
         with self._report_lock:
             before = _spools_of(self._report) if spools else None
             _merge(self._report, p)
+            if p.get("command") == "push_status":
+                self._status_at = time.monotonic()
             # (The first report filling them in isn't a change.)
             changed = spools and before != _spools_of({}) and _spools_of(self._report) != before
         # A spool loaded, swapped or read: the update may name only some trays or
@@ -556,7 +561,72 @@ class BambuPrinter(Printer):
                 st.light = light.get("mode") in ("on", "flashing")
 
         st.toolheads = self._trays(r)
+        if (r.get("ams") or {}).get("ams"):
+            st.ams_feed = self._feed_state(r, st.toolheads)
         return st
+
+    def _feed_state(self, r, heads):
+        ams = r["ams"]
+        current = str(ams.get("tray_now", ""))
+        target = str(ams.get("tray_tar", ""))
+        sensor = r.get("hw_switch_state")
+        now = time.monotonic()
+        state = r.get("ams_status")
+        busy = state not in (0, 768)
+        try:
+            bits = int(ams.get("tray_exist_bits", ""), 16)
+        except (ValueError, TypeError):
+            bits = 0
+        slots = [h.index for h in heads if 0 <= h.index < 16 and h.loaded and bits & (1 << h.index)]
+        names = {str(h.index): h.label for h in heads}
+        names.update({"254": "External spool", "255": "None"})
+        reason = ""
+        pending = now - self._feed_at < 15 and str(self._feed_target) != current
+        if now - self._status_at > 15:
+            reason = "Waiting for fresh printer data."
+        elif target == "254" and (busy or r.get("print_error")):
+            reason = "External spool requested. Cancel the external Load on the P1S and clear the prompt first."
+        elif r.get("gcode_state") not in ("IDLE", "FINISH", "FAILED") or self.calibration_running:
+            reason = "Wait for the printer to finish."
+        elif r.get("print_error") not in CANCEL_CODES or r.get("hms"):
+            reason = "Check the warning on the P1S and resolve it before feeding filament."
+        elif busy:
+            reason = ("Changing filament to " + names[target] + "." if target in names and target != "255"
+                      else "AMS busy. Check the printer for progress.")
+        elif pending:
+            reason = "Request sent. Waiting for the printer to confirm."
+        elif self._ams_dirty or now - self._ams_push_at <= AMS_SETTLE:
+            reason = "Refreshing tray information."
+        elif current == "254":
+            reason = "Unload the external spool on the P1S first."
+        elif current not in names or sensor not in (0, 1):
+            reason = "Waiting for tray and toolhead readings."
+        elif (current == "255") != (sensor == 0):
+            reason = "Tray and toolhead sensor disagree. Check for a broken strand or jam."
+        elif current != "255" and int(current) not in slots:
+            reason = "Check the active tray on the P1S."
+        return dict(source=names.get(current, "Unknown"), sensor=sensor, reason=reason,
+                    busy=(state is not None and busy) or pending, slots=slots if not reason and current == "255" else [],
+                    unload=int(current) if not reason and current != "255" else None)
+
+    def feed_ams(self, index: int, unload: bool):
+        if not self.configured or not self.link or not self.link.connected:
+            raise PrinterError("P1S offline")
+        with self._report_lock:
+            r = json.loads(json.dumps(self._report))
+        feed = self.parse(r).ams_feed
+        if not feed or feed["reason"]:
+            raise PrinterError(feed["reason"] if feed else "No AMS detected")
+        if (unload and feed["unload"] != index) or (not unload and index not in feed["slots"]):
+            raise PrinterError("Tray unavailable. Check the active spool and toolhead sensor.")
+        target = 255 if unload else index
+        temp = 210 if unload else -1
+        self._print_cmd("ams_change_filament", ams_id=index // 4, slot_id=255 if unload else index % 4,
+                        target=target, curr_temp=temp, tar_temp=temp, soft_temp=0)
+        self._feed_target = target
+        self._feed_at = time.monotonic()
+        self._pushed_at = NEVER
+        self.refresh()
 
     def _trays(self, r: dict) -> list[Toolhead]:
         ams = r.get("ams") or {}

@@ -363,6 +363,21 @@ export function cameraLoop(img, printerId, every, onFrame) {
 function tempsHtml(st) {
   return st.temps.map((t) => `<span class="temp${t.target ? " hot" : ""}"><b>${esc(t.name)}</b> ${fmtTemp(t.current)}${t.target ? ` / ${fmtTemp(t.target)}` : ""}</span>`).join("");
 }
+function amsControls(st) {
+  const f = st.ams_feed;
+  if (!st.online || !f) return "";
+  const sensor = f.sensor === 1 ? "Filament detected" : f.sensor === 0 ? "No filament detected" : "Unknown";
+  const unloading = f.unload != null;
+  const buttons = st.toolheads.filter(t => t.index < 16 && (!unloading || t.index === f.unload))
+    .map(t => `<button type="button" class="small ${unloading ? "ghost" : ""}" data-feed="${t.index}"
+      ${unloading || f.slots.includes(t.index) ? "" : "disabled"}>${unloading ? "Unload" : "Load"} ${esc(t.label)}</button>`);
+  return `<section class="ams-feed"><strong>AMS · ${esc(f.source === "None" ? "No tray selected" : f.source)}</strong>
+    <span>Toolhead · ${sensor}</span>
+    <div class="file-actions">${buttons.join("")}</div>
+    <div class="hint" role="status">${esc(f.reason || (unloading ? "Unload before switching trays. The sensor cannot verify nozzle flow." :
+      "Choose a tray here. Load on the P1S screen expects the external spool."))}</div></section>`;
+}
+
 function toolsHtml(st) {
   return st.toolheads.map((t) => `<button type="button" data-tool="${t.index}" class="tool${t.active ? " active" : ""}${t.loaded === false ? " empty" : ""}"
       title="${esc([t.vendor, t.type].filter(Boolean).join(" ") || "Unknown")}${t.custom_color ? " (colour set by hand)" : ""}. Click to set the colour.">
@@ -600,6 +615,7 @@ function cardBody(p, local, last) {
     ${st.temps.length ? `<div class="temps">${tempsHtml(st)}</div>` : ""}
     ${st.toolheads.length ? `<div class="tools">${toolsHtml(st)}</div>` : ""}
     ${buttons.length ? `<div class="file-actions">${buttons.join("")}</div>` : ""}
+    ${amsControls(st)}
     ${calibrationHtml(p)}`;
 }
 
@@ -725,6 +741,28 @@ export async function printersPage(view) {
   refreshFlow();
 
   const onClick = async (e) => {
+    const feed = e.target.closest("[data-feed]");
+    if (feed) {
+      const id = feed.closest(".printer-card").dataset.id;
+      const st = latest.get(id).status;
+      const t = st.toolheads.find(h => h.index === Number(feed.dataset.feed));
+      if (!t || !st.ams_feed) return;
+      const unload = st.ams_feed.unload === t.index;
+      const action = (unload ? "Unload " : "Load ") + t.label;
+      const material = [colorName(t.color?.slice(0, 7)), t.type].filter(Boolean).join(" ");
+      if (!await askDialog(action + " · " + material + "?", "The P1S may heat the nozzle and move the toolhead. Confirm the toolhead is assembled, the cutter moves freely and the path is clear.", action)) return;
+      feed.disabled = true;
+      try {
+        paint(await api(`/api/printers/${id}/ams/${t.index}`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, unload }),
+        }));
+      } catch (err) {
+        feed.disabled = false;
+        alert(err.message);
+      }
+      return;
+    }
     const chip = e.target.closest("[data-tool]");
     if (chip) {
       const p = latest.get(chip.closest(".printer-card").dataset.id);

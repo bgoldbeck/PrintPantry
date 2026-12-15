@@ -67,6 +67,7 @@ class Status:
     # False while the printer has sent only part of its spool/AMS report and the
     # rest is still on its way: toolheads may then show stale or blank trays.
     heads_settled: bool = True
+    ams_feed: dict | None = None
 
     def to_json(self) -> dict:
         return asdict(self)

@@ -436,3 +436,54 @@ def test_unknown_filament_head_keeps_its_slot():
              2: SimpleNamespace(index=2, type="PLA", loaded=True)}
     fls = [SimpleNamespace(slot=1, type="PLA"), SimpleNamespace(slot=2, type="PLA")]
     assert default_tool_map(fls, heads) == {0: 0, 1: 1}
+
+
+def test_feed_route_checks_sensor_and_targets_ams(p1s):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.printers.api import make_router
+
+    app = FastAPI()
+    hub = PrinterHub([P1S], drivers={"p1s": p1s})
+    app.include_router(make_router(hub, None))
+    c = TestClient(app)
+    r = p1s.fake.state["print"]
+    r.update(hw_switch_state=0, ams_status=0)
+    r["ams"].update(tray_exist_bits="7", tray_tar="255")
+    p1s.refresh()
+    url = "/api/printers/p1s/ams/"
+    req = dict(confirmed=True, unload=False)
+    assert c.post(url + "2", json=dict(req, confirmed=False)).status_code == 400
+    assert c.post(url + "254", json=req).status_code == 400
+    assert c.post(url + "3", json=req).status_code == 409
+    with hub.starting["p1s"]:
+        assert c.post(url + "2", json=req).status_code == 409
+    res = c.post(url + "2", json=req)
+    assert res.json()["status"]["ams_feed"]["busy"]
+    assert c.post(url + "2", json=req).status_code == 409
+    r.update(hw_switch_state=1, ams_status=768)
+    r["ams"].update(tray_now="2")
+    p1s.on_report(p1s.fake.state)
+    p1s._ams_dirty = False
+    assert c.post(url + "2", json=req).status_code == 409
+    assert c.post(url + "2", json=dict(req, unload=True)).status_code == 200
+    cmds = [v["print"] for v in p1s.fake.sent if "print" in v]
+    assert [(x["command"], x["target"], x["slot_id"]) for x in cmds] == [
+        ("ams_change_filament", 2, 2), ("ams_change_filament", 255, 255)]
+
+
+@pytest.mark.parametrize("changes", [
+    {"ams_status": 261, "print_error": 134184966}, {"gcode_state": "RUNNING"},
+    {"hw_switch_state": 1}, {"hms": [{"code": 131074}]}, {"ams_status": 512},
+])
+def test_feed_rejects_unsafe_states(p1s, changes):
+    r = p1s.fake.state["print"]
+    r.update(hw_switch_state=0, ams_status=0)
+    r["ams"].update(tray_exist_bits="f", tray_tar="254")
+    r.update(changes)
+    p1s.refresh()
+    if r["ams_status"] == 261:
+        assert "External spool" in p1s.status.ams_feed["reason"]
+    with pytest.raises(PrinterError):
+        p1s.feed_ams(2, False)
+    assert not any("print" in cmd for cmd in p1s.fake.sent)

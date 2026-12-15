@@ -1738,3 +1738,8 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
   .topbar { flex-wrap: wrap; }
   .top-nav { order: 2; width: 100%; overflow-x: auto; }
 }
+
+.ams-feed { margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.ams-feed > span { display: block; margin-top: 4px; font-size: .9rem; }
+.ams-feed .file-actions { margin: 10px 0 6px; flex-wrap: wrap; }
+.ams-feed .hint { line-height: 1.45; }
