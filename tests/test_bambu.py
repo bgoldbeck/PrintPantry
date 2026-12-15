@@ -549,3 +549,17 @@ def test_cancel_manual_load_only(p1s):
         {"command": "ams_control", "param": "abort", "sequence_id": "0"}]
     p1s.on_report({"print": {"ams_status": 0, "print_error": 0}})
     assert not p1s.refresh().ams_feed["can_abort"]
+
+
+def test_restart_mid_print_keeps_the_same_job(p1s, tmp_path, monkeypatch):
+    p1s.refresh()
+    p1s.on_report(report(gcode_state="RUNNING", subtask_name="a.gcode.3mf"))
+    p1s.refresh()
+    assert [j["status"] for j in p1s.job_history()] == ["in_progress"]
+    # Print Pantry restarts 20 minutes later; the P1S sends no start time.
+    later = bambu.time.time() + 1200
+    monkeypatch.setattr(bambu.time, "time", lambda: later)
+    p1s._last_gstate = None
+    p1s.on_report(report(gcode_state="RUNNING", subtask_name="a.gcode.3mf"))
+    p1s.refresh()
+    assert [j["status"] for j in p1s.job_history()] == ["in_progress"]

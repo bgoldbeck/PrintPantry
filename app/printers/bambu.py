@@ -776,8 +776,10 @@ class BambuPrinter(Printer):
         cur = self._jobs[-1] if self._jobs else None
         if gstate in ("PREPARE", "RUNNING", "PAUSE") and name:
             start = started or time.time()
+            # Same file still running: the P1S often sends no start time, so after an
+            # app restart "now" is not a new job.
             if cur and cur.get("status") == "in_progress" and cur.get("filename") == name \
-                    and abs((cur.get("start_time") or 0) - start) < 600:
+                    and (started is None or abs((cur.get("start_time") or 0) - start) < 600):
                 return
             if cur and cur.get("status") == "in_progress":
                 cur.update(status="interrupted", end_time=time.time())
