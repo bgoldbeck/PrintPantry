@@ -215,6 +215,9 @@ export async function flowWizard(printers, want, onChange) {
       <label class="field"><span>Filament</span><select data-fil></select></label>
       <label class="field"><span>Bed plate</span><select data-bed>${o.bed_types.map((b) =>
         option(b.name, b.label, b.name === (lastHere.bed_type || o.defaults.bed_type))).join("")}</select></label>
+      <label class="field"><span>Bed temperature (°C, optional)</span>
+        <input type="number" data-test-bed min="1" max="100" step="1">
+        <small>Applies to every layer of this test only. Leave blank for the preset.</small></label>
       <div class="field"><span>Test</span><div class="test-kinds">${tests.map((t) => `
         <label class="check"><input type="radio" name="kind" value="${esc(t.id)}"${t.id === testId ? " checked" : ""}>
           <span>${esc(t.label)}<small>${esc(t.hint)}</small></span></label>`).join("")}</div></div>
@@ -255,6 +258,10 @@ export async function flowWizard(printers, want, onChange) {
     function update() {
       const fils = o.filaments[machineSel.value] || [];
       const f = fils.find((x) => x.name === filSel.value);
+      const temp = $("[data-test-bed]");
+      temp.value = "";
+      const first = f?.beds_first?.[bedSel.value], rest = f?.beds?.[bedSel.value];
+      temp.placeholder = rest ? (first && first !== rest ? `Preset ${first} then ${rest}` : `Preset ${rest}`) : "Preset";
       const saved = st.flow.find((x) => x.printer === printerId && x.filament === filSel.value);
       $("[data-start]").innerHTML = f ? `<div class="field"><span>Start from</span><div class="test-kinds">
           ${saved ? `<label class="check"><input type="radio" name="from" value="saved" checked><span>Your saved flow ratio ${ratio(saved.ratio)}</span></label>` : ""}
@@ -264,7 +271,7 @@ export async function flowWizard(printers, want, onChange) {
       const h = headInfo();
       if (h.loaded === false) warn.push(`T${head} looks empty. Load the filament before printing the test.`);
       else if (f && h.type && !sameMaterial(f.type, h.type)) warn.push(`T${head} has ${h.type} loaded, but ${f.name} is ${f.type}.`);
-      if (f && !(f.beds?.[bedSel.value] > 0)) warn.push(`${f.name} has no bed temperature for this plate, so the bed won't heat. Pick another plate.`);
+      if (f && !(f.beds?.[bedSel.value] > 0)) warn.push(`${f.name} has no bed temperature for this plate, so enter a temperature or pick another plate.`);
       $("[data-warn]").innerHTML = warn.length ? `<div class="notice warn"><ul>${warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : "";
     }
     fill(false);
@@ -283,6 +290,9 @@ export async function flowWizard(printers, want, onChange) {
       const body = { printer: printerId, toolhead: head, machine: machineSel.value, process: processSel.value,
         filament: filSel.value, bed_type: bedSel.value, test: kind, use_saved: from === "saved" };
       const type = (headInfo().type || "").toUpperCase();
+      const temp = $("[data-test-bed]");
+      if (!temp.reportValidity()) return;
+      if (temp.value !== "") body.bed_temp = temp.valueAsNumber;
       last.printer = printerId;
       last[printerId] = { ...lastHere, machine: body.machine, process: body.process, bed_type: body.bed_type,
         test: kind, toolhead: head, byType: { ...(lastHere.byType || {}), ...(type ? { [type]: body.filament } : {}) } };

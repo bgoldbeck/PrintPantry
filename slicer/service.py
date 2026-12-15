@@ -677,11 +677,20 @@ def submit_flow(body: dict) -> Job:
             raise BadRequest("The starting flow ratio must be between 0.5 and 1.5")
     if not flow_test_file(test).is_file():
         raise BadRequest(f"The slicer has no {test.file} test model")
+    bed_temp = body.get("bed_temp")
+    temps = []
+    label = test.label
+    if bed_temp is not None:
+        if type(bed_temp) is not int or not 1 <= bed_temp <= 100:
+            raise BadRequest("Test bed temperature must be 1 to 100 °C")
+        temps = clean_temps([{"bed": bed_temp, "bed_first": bed_temp}] * printer.max_filaments)
+        label += f" · Bed {bed_temp} °C"
     job = Job(
         id=uuid.uuid4().hex[:12], path=f"calibration/flow/{test.id}", printer=printer.id, mode="presets",
         machine=str(body["machine"]), process=str(body["process"]), filaments=[filament],
         bed_type=str(body.get("bed_type", "")),
-        calib={"kind": "flow", "test": test.id, "label": test.label, "linear": test.linear, "toolhead": toolhead,
+        temps=temps,
+        calib={"kind": "flow", "test": test.id, "label": label, "linear": test.linear, "toolhead": toolhead,
                "filament": filament, "type": "", "base": base, "blocks": []},
     )
     return queue_job(job)
@@ -1138,7 +1147,7 @@ def run_flow_job(job: Job) -> None:
         if not produced.is_file():
             raise RuntimeError("The slicer finished but wrote no file")
         safe = re.sub(r"[^A-Za-z0-9]+", "-", filament).strip("-")[:40] or "filament"
-        name = f"flow-{test.id}-T{toolhead}-{safe}_{printer.tag}.{printer.output}"
+        name = f"flow-{test.id}-T{toolhead}-{safe}-{job.id}_{printer.tag}.{printer.output}"
         job.outputs = [publish_calibration(printer, produced, name)]
         job.message = f"Test print ready: {name}"
     finally:

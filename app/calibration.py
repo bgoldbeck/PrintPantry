@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .printers import PrinterError
 from .printers.api import preflight
@@ -44,6 +44,7 @@ class FlowTestRequest(BaseModel):
     process: str
     filament: str
     bed_type: str = ""
+    bed_temp: int | None = Field(default=None, ge=1, le=100, strict=True)
     test: str = "yolo"
     use_saved: bool = True  # start from the saved ratio for this filament, if any
 

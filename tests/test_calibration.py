@@ -116,6 +116,13 @@ def test_submit_flow_validates(svc, monkeypatch, profiles):  # noqa: F811
     job = service.submit_flow({**base, "toolhead": 2, "flow_ratio": 0.97})
     assert job.calib["toolhead"] == 2 and job.calib["base"] == 0.97 and job.calib["linear"]
     assert service.QUEUE.get_nowait() == job.id
+    assert not job.temps
+    for bad in (0, 101, 65.5, True):
+        with pytest.raises(service.BadRequest, match="bed temperature"):
+            service.submit_flow({**base, "bed_temp": bad})
+    tuned = service.submit_flow({**base, "toolhead": 3, "bed_temp": 65})
+    assert tuned.temps[2] == {"bed": 65, "bed_first": 65}
+    assert "65 °C" in tuned.calib["label"]
 
 
 def test_saved_flow_ratio_goes_into_the_filament(svc, tmp_path):  # noqa: F811
