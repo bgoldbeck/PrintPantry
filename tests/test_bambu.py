@@ -487,3 +487,44 @@ def test_feed_rejects_unsafe_states(p1s, changes):
     with pytest.raises(PrinterError):
         p1s.feed_ams(2, False)
     assert not any("print" in cmd for cmd in p1s.fake.sent)
+
+
+def test_maintenance_endpoints(p1s):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.printers.api import make_router
+
+    app = FastAPI()
+    hub = PrinterHub([P1S], drivers={"p1s": p1s})
+    app.include_router(make_router(hub, None))
+    c = TestClient(app)
+    r = p1s.fake.state["print"]
+    r.update(hw_switch_state=1, ams_status=768)
+    r["ams"].update(tray_exist_bits="7", tray_now="2")
+    p1s.refresh()
+
+    def post(tool, value, confirm=True):
+        return c.post("/api/printers/p1s/maintenance/" + tool,
+                      json=dict(confirmed=confirm, value=value)).status_code
+
+    assert post("nozzle", 240, False) == 400
+    assert post("nozzle", 261) == post("bed", 101) == post("gcode", 0) == 409
+    assert post("bed", 70) == post("nozzle", 240) == 200
+    assert post("extrude", 5) == 409
+    r.update(nozzle_temper=240, nozzle_target_temper=240)
+    p1s.on_report(p1s.fake.state)
+    assert post("extrude", 50) == 409
+    assert post("extrude", 5) == 200
+    assert post("retract", 5) == 409
+    p1s._jog_at -= 5
+    assert post("retract", 5) == 200
+    p1s._jog_at -= 5
+    assert post("cool", 0) == 200
+    assert [x["print"]["param"] for x in p1s.fake.sent if "print" in x] == [
+        "M140 S70\n", "M104 S240\n", "M83\nG1 E5 F120\n", "M83\nG1 E-5 F120\n", "M104 S0\nM140 S0\n"]
+    for changes in [dict(ams_status=261), dict(ams_status=0, gcode_state="PAUSE"),
+                    dict(gcode_state="RUNNING"), dict(gcode_state="IDLE", print_error=1)]:
+        p1s.on_report({"print": changes})
+        assert post("bed", 70) == 409
+    p1s._status_at -= 60
+    assert post("cool", 0) == 409

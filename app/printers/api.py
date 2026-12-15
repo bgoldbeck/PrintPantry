@@ -21,6 +21,11 @@ log = logging.getLogger("printpantry.printers")
 EXTRA_CHECKS: list = []
 
 
+class MaintenanceRequest(BaseModel):
+    confirmed: bool
+    value: int
+
+
 class FeedRequest(BaseModel):
     confirmed: bool
     unload: bool
@@ -318,6 +323,22 @@ def make_router(hub: PrinterHub, resolve, on_start=None) -> APIRouter:
         except PrinterError as exc:
             raise HTTPException(400, str(exc)) from exc
         return p.to_json()
+
+    @router.post("/{printer_id}/maintenance/{tool}")
+    def maintenance(printer_id: str, tool: str, req: MaintenanceRequest):
+        p = get(printer_id)
+        if not req.confirmed or not hasattr(p, "maintenance"):
+            raise HTTPException(400, "Confirm a supported maintenance action first")
+        lock = starting[printer_id]
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "Printer busy")
+        try:
+            p.maintenance(tool, req.value)
+            return p.to_json()
+        except PrinterError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        finally:
+            lock.release()
 
     @router.post("/{printer_id}/ams/{index}")
     def feed(printer_id: str, index: int, req: FeedRequest):

@@ -1743,3 +1743,10 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
 .ams-feed > span { display: block; margin-top: 4px; font-size: .9rem; }
 .ams-feed .file-actions { margin: 10px 0 6px; flex-wrap: wrap; }
 .ams-feed .hint { line-height: 1.45; }
+
+.p1-tools { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.p1-tools summary { cursor: pointer; font-weight: 650; }
+.p1-tools [data-readings], .heater-row { display: flex; align-items: end; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.heater-row label { display: grid; gap: 4px; font-size: .87rem; }
+.heater-row input { width: 92px; padding: 6px; }
+.p1-tools [data-result] { color: var(--accent); font-size: .9rem; }

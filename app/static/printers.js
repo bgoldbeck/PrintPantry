@@ -363,6 +363,45 @@ export function cameraLoop(img, printerId, every, onFrame) {
 function tempsHtml(st) {
   return st.temps.map((t) => `<span class="temp${t.target ? " hot" : ""}"><b>${esc(t.name)}</b> ${fmtTemp(t.current)}${t.target ? ` / ${fmtTemp(t.target)}` : ""}</span>`).join("");
 }
+function maintenancePanel() {
+  const heater = (key, title, max, presets) => `
+    <div class="heater-row">
+      <label>${title} °C<input type="number" data-temp="${key}" min="0" max="${max}" placeholder="0–${max}" required></label>
+      <button type="button" class="small" data-maint="${key}">Set</button>
+      ${presets.map(n => `<button type="button" class="small ghost" data-maint="${key}" data-value="${n}">${n ? n + "°" : "Off"}</button>`).join("")}
+    </div>`;
+  return `<details class="p1-tools"><summary>Maintenance · Heat &amp; filament</summary>
+    <div data-readings></div>
+    ${heater("nozzle", "Nozzle", 260, [210, 240, 250, 0])}
+    ${heater("bed", "Bed", 100, [55, 70, 80, 0])}
+    <div class="file-actions">
+      <button class="small ghost" data-maint="extrude" data-value="5">Extrude 5 mm</button>
+      <button class="small ghost" data-maint="retract" data-value="5">Retract 5 mm</button>
+      <button class="small" data-maint="cool" data-value="0">Both heaters off</button>
+    </div>
+    <p class="hint" data-reason></p>
+    <p class="hint">Use the temperature on the spool. Stay with the printer and turn heaters off when done. Stop if the extruder clicks or nothing comes out.</p>
+    <p class="hint">To cut and rewind, choose <b>Unload</b> in the AMS section. Retract only backs up 5 mm. If the cutter sticks, stop and follow the repair guide.</p>
+    <div role="status" data-result></div></details>`;
+}
+
+function updateMaintenance(card, p) {
+  const box = card.querySelector(".p1-tools");
+  if (!box) return;
+  const st = p.status, f = st.ams_feed;
+  const nozzle = st.temps.find(t => t.name === "Nozzle");
+  box.querySelector("[data-readings]").innerHTML = tempsHtml(st);
+  const blocked = !st.online || !["idle", "complete", "cancelled", "failed"].includes(st.state)
+      || p.calibrating?.state === "running" || f?.busy || p.sending?.state === "sending";
+  const ready = nozzle?.current >= 190 && nozzle.target >= 190 && nozzle.target <= 260 &&
+      Math.abs(nozzle.current - nozzle.target) <= 5 && f?.sensor === 1;
+  box.querySelector("[data-reason]").textContent = blocked ? f?.reason || "Wait for the P1S to be online and idle."
+      : !ready ? "Extrude and retract need filament at the toolhead and a hot nozzle within 5 °C of its target (190–260 °C)." : "";
+  for (const b of box.querySelectorAll("[data-maint]")) {
+    b.disabled = blocked || !!box.dataset.pending || (!ready && ["extrude", "retract"].includes(b.dataset.maint));
+  }
+}
+
 function amsControls(st) {
   const f = st.ams_feed;
   if (!st.online || !f) return "";
@@ -370,7 +409,7 @@ function amsControls(st) {
   const unloading = f.unload != null;
   const buttons = st.toolheads.filter(t => t.index < 16 && (!unloading || t.index === f.unload))
     .map(t => `<button type="button" class="small ${unloading ? "ghost" : ""}" data-feed="${t.index}"
-      ${unloading || f.slots.includes(t.index) ? "" : "disabled"}>${unloading ? "Unload" : "Load"} ${esc(t.label)}</button>`);
+      ${unloading || f.slots.includes(t.index) ? "" : "disabled"}>${unloading ? "Unload" : "Load"} ${esc(t.label)}${unloading ? " · Cut & rewind" : ""}</button>`);
   return `<section class="ams-feed"><strong>AMS · ${esc(f.source === "None" ? "No tray selected" : f.source)}</strong>
     <span>Toolhead · ${sensor}</span>
     <div class="file-actions">${buttons.join("")}</div>
@@ -632,7 +671,7 @@ function askDialog(title, text, okLabel, noLabel = "Back") {
     dlg.querySelector("[data-ok]").onclick = () => { answer = true; dlg.close(); };
     dlg.addEventListener("close", () => { dlg.remove(); resolve(answer); });
     dlg.showModal();
-    dlg.querySelector("[data-ok]").focus();
+    dlg.querySelector("[data-no]").focus();
   });
 }
 
@@ -676,6 +715,7 @@ export async function printersPage(view) {
         ${p.can_camera ? `<div class="cam"><img alt="${esc(p.name)} camera" class="nocam"><span class="cam-age" data-age></span></div>` : ""}
         ${p.id === "p1s" ? '<a class="wiki-help" href="#/wiki/p1s-extruder-jam">Filament jam or stuck cutter? Open repair guide →</a>' : ""}
         <div data-body></div>
+        ${p.id === "p1s" && p.configured ? maintenancePanel() : ""}
       </section>`).join("")}</div>
     <section class="panel flow-panel" data-flow-panel></section>`;
 
@@ -718,6 +758,7 @@ export async function printersPage(view) {
     if (pending.get(p.id)?.phase === "error" && !["printing", "paused"].includes(st.state)) pending.delete(p.id);
     const s = card.querySelector("[data-state]");
     patchHtml(s, stateBadge(p));
+    updateMaintenance(card, p);
     patchHtml(card.querySelector("[data-body]"), cardBody(p, pending.get(p.id), lastFiles.get(p.id)));
     // A print just ended or started: the "Reprint last" file may have changed.
     if (seenState.has(p.id) && seenState.get(p.id) !== st.state) loadLast(p.id);
@@ -741,6 +782,35 @@ export async function printersPage(view) {
   refreshFlow();
 
   const onClick = async (e) => {
+    const tool = e.target.closest("[data-maint]");
+    if (tool) {
+      const box = tool.closest(".p1-tools");
+      const card = box.closest(".printer-card");
+      const id = card.dataset.id;
+      const key = tool.dataset.maint;
+      const input = box.querySelector(`[data-temp="${key}"]`);
+      if (tool.dataset.value == null && !input.reportValidity()) return;
+      const value = Number(tool.dataset.value ?? input.value);
+      const label = input ? `Set ${key} to ${value} °C` : tool.textContent;
+      if (value && !await askDialog(label + "?", "Stay with the P1S. Check the material temperature, clear the nozzle area and keep hands away from hot and moving parts.", label)) return;
+      const result = box.querySelector("[data-result]");
+      box.dataset.pending = "1";
+      updateMaintenance(card, latest.get(id));
+      result.textContent = "Sending…";
+      try {
+        paint(await api(`/api/printers/${id}/maintenance/${key}`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, value }),
+        }));
+        result.textContent = label + " requested. " + (input || key === "cool" ? "Check the live targets above." : "Check the filament at the nozzle.");
+      } catch (err) {
+        result.textContent = err.message;
+      } finally {
+        delete box.dataset.pending;
+        updateMaintenance(card, latest.get(id));
+      }
+      return;
+    }
     const feed = e.target.closest("[data-feed]");
     if (feed) {
       const id = feed.closest(".printer-card").dataset.id;

@@ -391,6 +391,7 @@ class BambuPrinter(Printer):
         self._probe_at = NEVER
         self._ams_dirty = False
         self._ams_push_at = NEVER
+        self._jog_at = NEVER
         self._feed_at = NEVER
         self._feed_target = None
         self._status_at = NEVER
@@ -593,6 +594,8 @@ class BambuPrinter(Printer):
         elif busy:
             reason = ("Changing filament to " + names[target] + "." if target in names and target != "255"
                       else "AMS busy. Check the printer for progress.")
+        elif now - self._jog_at < 4:
+            reason = "Wait for the extruder move to finish."
         elif pending:
             reason = "Request sent. Waiting for the printer to confirm."
         elif self._ams_dirty or now - self._ams_push_at <= AMS_SETTLE:
@@ -606,8 +609,49 @@ class BambuPrinter(Printer):
         elif current != "255" and int(current) not in slots:
             reason = "Check the active tray on the P1S."
         return dict(source=names.get(current, "Unknown"), sensor=sensor, reason=reason,
-                    busy=(state is not None and busy) or pending, slots=slots if not reason and current == "255" else [],
+                    busy=(state is not None and busy) or pending or now - self._jog_at < 4,
+                    slots=slots if not reason and current == "255" else [],
                     unload=int(current) if not reason and current != "255" else None)
+
+    def maintenance(self, tool: str, value: int):
+        # Accept only bounded, pre-defined actions. Never forward client G-code.
+        if not self.configured or not self.link or not self.link.connected:
+            raise PrinterError("P1S offline")
+        with self._report_lock:
+            r = json.loads(json.dumps(self._report))
+        now = time.monotonic()
+        if now - self._status_at > 15:
+            raise PrinterError("Waiting for fresh printer data.")
+        if r.get("gcode_state") not in ("IDLE", "FINISH", "FAILED") or self.calibration_running:
+            raise PrinterError("Wait for the printer to finish.")
+        feed = self.parse(r).ams_feed
+        if (feed and feed["busy"]) or r.get("ams_status") not in (0, 768):
+            raise PrinterError("Finish or cancel the current AMS operation on the P1S first.")
+        if tool == "cool" and value == 0:
+            command = "M104 S0\nM140 S0"
+        elif r.get("print_error") not in CANCEL_CODES or r.get("hms"):
+            raise PrinterError("Resolve the printer warning first.")
+        elif tool == "bed" and 0 <= value <= 100:
+            command = f"M140 S{value}"
+        elif tool == "nozzle" and 0 <= value <= 260:
+            command = f"M104 S{value}"
+        elif tool in ("extrude", "retract") and value == 5:
+            if now - self._jog_at < 4 or (feed and feed["reason"] and feed["source"] != "External spool"):
+                raise PrinterError("Wait for the filament path to settle and check the sensor.")
+            if r.get("hw_switch_state") != 1:
+                raise PrinterError("No filament detected at the toolhead.")
+            target = _num(r.get("nozzle_target_temper"), 0)
+            actual = _num(r.get("nozzle_temper"), 0)
+            if not (190 <= target <= 260 and 190 <= actual <= 265 and abs(actual - target) <= 5):
+                raise PrinterError("Heat the nozzle to the spool temperature and wait until it is within 5 °C.")
+            distance = 5 if tool == "extrude" else -5
+            command = f"M83\nG1 E{distance} F120"
+            self._jog_at = now
+        else:
+            raise PrinterError("Unsupported maintenance action or temperature")
+        self._print_cmd("gcode_line", param=command + "\n")
+        self._pushed_at = NEVER
+        self.refresh()
 
     def feed_ams(self, index: int, unload: bool):
         if not self.configured or not self.link or not self.link.connected:

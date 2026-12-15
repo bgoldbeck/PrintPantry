@@ -13,6 +13,15 @@ If the screen says **External filament is missing**, check which Load button you
 
 [P1S loading walkthrough](https://nozzlenotes.com/articles/filament/how-to-change-filament-bambu-p1s)
 
+## Heat and check flow in Print Pantry
+
+Open **Printers → Bambu P1S → Maintenance · Heat & filament**. Cancel any unfinished external load on the P1S first. Keep the toolhead assembled, clear the area under the nozzle and stay with the printer.
+
+1. Set the nozzle temperature from the spool label. Watch the current temperature reach the target. Bed heat is separate and unnecessary for a flow check.
+2. When the sensor detects filament and the nozzle is hot, choose **Extrude 5 mm** once. Watch for fresh plastic. If nothing comes out or the drive clicks, stop. Repeated attempts can grind the filament.
+3. **Retract 5 mm** only backs up a short distance. To remove a loaded AMS spool from the toolhead, use **Unload** in the AMS section and wait for the cutter and rewind cycle. Never force a stuck cutter.
+4. Choose **Both heaters off** after maintenance and verify the targets return to zero. Let the toolhead cool and unplug the printer before disassembly.
+
 ## Decide where to start
 
 - **0700-8004** means the AMS failed to pull filament back. Check the spool for a crossed winding and the visible PTFE tubes for broken filament or a tight bend.
