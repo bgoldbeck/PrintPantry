@@ -391,6 +391,7 @@ class BambuPrinter(Printer):
         self._probe_at = NEVER
         self._ams_dirty = False
         self._ams_push_at = NEVER
+        self._abort_at = NEVER
         self._jog_at = NEVER
         self._feed_at = NEVER
         self._feed_target = None
@@ -581,12 +582,19 @@ class BambuPrinter(Printer):
         slots = [h.index for h in heads if 0 <= h.index < 16 and h.loaded and bits & (1 << h.index)]
         names = {str(h.index): h.label for h in heads}
         names.update({"254": "External spool", "255": "None"})
+        changing = isinstance(state, int) and state >> 8 == 1
+        can_abort = (changing and now - self._status_at <= 15 and now - self._abort_at >= 10
+                     and r.get("gcode_state") in ("IDLE", "FINISH", "FAILED") and not self.calibration_running)
         reason = ""
         pending = now - self._feed_at < 15 and str(self._feed_target) != current
         if now - self._status_at > 15:
             reason = "Waiting for fresh printer data."
+        elif changing and now - self._abort_at < 10:
+            reason = "Cancel requested. Waiting for the P1S to finish."
+        elif changing and now - self._abort_at < 60:
+            reason = "Cancellation not confirmed. Check the P1S display before retrying."
         elif target == "254" and (busy or r.get("print_error")):
-            reason = "External spool requested. Cancel the external Load on the P1S and clear the prompt first."
+            reason = "External spool requested. Cancel the filament change here or clear the prompt on the P1S."
         elif r.get("gcode_state") not in ("IDLE", "FINISH", "FAILED") or self.calibration_running:
             reason = "Wait for the printer to finish."
         elif r.get("print_error") not in CANCEL_CODES or r.get("hms"):
@@ -608,7 +616,7 @@ class BambuPrinter(Printer):
             reason = "Tray and toolhead sensor disagree. Check for a broken strand or jam."
         elif current != "255" and int(current) not in slots:
             reason = "Check the active tray on the P1S."
-        return dict(source=names.get(current, "Unknown"), sensor=sensor, reason=reason,
+        return dict(source=names.get(current, "Unknown"), sensor=sensor, reason=reason, can_abort=can_abort,
                     busy=(state is not None and busy) or pending or now - self._jog_at < 4,
                     slots=slots if not reason and current == "255" else [],
                     unload=int(current) if not reason and current != "255" else None)
@@ -625,8 +633,17 @@ class BambuPrinter(Printer):
         if r.get("gcode_state") not in ("IDLE", "FINISH", "FAILED") or self.calibration_running:
             raise PrinterError("Wait for the printer to finish.")
         feed = self.parse(r).ams_feed
+        if tool == "abort" and value == 0:
+            if not feed or not feed["can_abort"]:
+                raise PrinterError("No manual filament change available to cancel. Check the P1S display.")
+            self._print_cmd("ams_control", param="abort")
+            self._abort_at = now
+            self._feed_at = NEVER
+            self._pushed_at = NEVER
+            self.refresh()
+            return
         if (feed and feed["busy"]) or r.get("ams_status") not in (0, 768):
-            raise PrinterError("Finish or cancel the current AMS operation on the P1S first.")
+            raise PrinterError("Finish or cancel the current AMS operation first.")
         if tool == "cool" and value == 0:
             command = "M104 S0\nM140 S0"
         elif r.get("print_error") not in CANCEL_CODES or r.get("hms"):

@@ -528,3 +528,24 @@ def test_maintenance_endpoints(p1s):
         assert post("bed", 70) == 409
     p1s._status_at -= 60
     assert post("cool", 0) == 409
+
+
+def test_cancel_manual_load_only(p1s):
+    r = p1s.fake.state["print"]
+    r.update(hw_switch_state=0, ams_status=261, print_error=134184966)
+    r["ams"].update(tray_exist_bits="f", tray_tar="254")
+    p1s.refresh()
+    for state, status in [("RUNNING", 261), ("PAUSE", 261), ("IDLE", 0), ("IDLE", 512)]:
+        p1s.on_report({"print": {"gcode_state": state, "ams_status": status}})
+        with pytest.raises(PrinterError):
+            p1s.maintenance("abort", 0)
+    p1s.on_report(p1s.fake.state)
+    assert p1s.refresh().ams_feed["can_abort"]
+    p1s.maintenance("abort", 0)
+    assert "Waiting" in p1s.status.ams_feed["reason"]
+    with pytest.raises(PrinterError):
+        p1s.maintenance("abort", 0)
+    assert [cmd["print"] for cmd in p1s.fake.sent if "print" in cmd] == [
+        {"command": "ams_control", "param": "abort", "sequence_id": "0"}]
+    p1s.on_report({"print": {"ams_status": 0, "print_error": 0}})
+    assert not p1s.refresh().ams_feed["can_abort"]

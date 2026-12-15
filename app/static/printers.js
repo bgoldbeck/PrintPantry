@@ -412,7 +412,9 @@ function amsControls(st) {
       ${unloading || f.slots.includes(t.index) ? "" : "disabled"}>${unloading ? "Unload" : "Load"} ${esc(t.label)}${unloading ? " · Cut & rewind" : ""}</button>`);
   return `<section class="ams-feed"><strong>AMS · ${esc(f.source === "None" ? "No tray selected" : f.source)}</strong>
     <span>Toolhead · ${sensor}</span>
-    <div class="file-actions">${buttons.join("")}</div>
+    <div class="file-actions">${f.can_abort
+      ? '<button type="button" class="small danger" data-abort-feed>Cancel filament change</button>'
+      : buttons.join("")}</div>
     <div class="hint" role="status">${esc(f.reason || (unloading ? "Unload before switching trays. The sensor cannot verify nozzle flow." :
       "Choose a tray here. Load on the P1S screen expects the external spool."))}</div></section>`;
 }
@@ -782,6 +784,22 @@ export async function printersPage(view) {
   refreshFlow();
 
   const onClick = async (e) => {
+    const abort = e.target.closest("[data-abort-feed]");
+    if (abort) {
+      const id = abort.closest(".printer-card").dataset.id;
+      if (!await askDialog("Cancel filament change?", "Stop the current manual load or unload. Keep clear until the P1S finishes.", "Cancel filament change", "Keep going")) return;
+      abort.disabled = true;
+      try {
+        paint(await api(`/api/printers/${id}/maintenance/abort`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, value: 0 }),
+        }));
+      } catch (err) {
+        abort.disabled = false;
+        alert(err.message);
+      }
+      return;
+    }
     const tool = e.target.closest("[data-maint]");
     if (tool) {
       const box = tool.closest(".p1-tools");
