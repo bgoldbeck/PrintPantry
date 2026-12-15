@@ -16,6 +16,7 @@ const CUSTOMIZE_SCOPES = new Map();
 import { swatchHtml } from "./filament.js";
 import { historyPage, historyPanel } from "./history.js";
 import { guidePanel } from "./guide.js";
+import { wikiPage } from "./wiki.js";
 import { costHtml, loadPricing, spoolsPage } from "./spools.js";
 import { settingsPage } from "./temps.js";
 import { matchesPartQuery, sectionedGroups, stlStem, stlSubdir, UNSORTED } from "./parts.js";
@@ -1954,6 +1955,7 @@ async function route() {
   if (kind === "printers") document.getElementById("nav-printers")?.classList.add("active");
   else if (kind === "history") document.getElementById("nav-history")?.classList.add("active");
   else if (kind === "spools") document.getElementById("nav-spools")?.classList.add("active");
+  else if (kind === "wiki") document.getElementById("nav-wiki")?.classList.add("active");
   else if (kind === "settings") document.getElementById("nav-settings")?.classList.add("active");
   else if (!kind || kind === "c" || kind === "m") document.getElementById("nav-library")?.classList.add("active");
   try {
@@ -1968,6 +1970,7 @@ async function route() {
       cleanup = await historyPage(view, await historyCtx(models));
     }
     else if (kind === "spools") await spoolsPage(view, await loadPrinters());
+    else if (kind === "wiki") await wikiPage(view, arg, api, esc);
     else if (kind === "settings") await settingsPage(view, (await loadSlicer()).printers || []);
     else await homePage();
   } catch (e) {

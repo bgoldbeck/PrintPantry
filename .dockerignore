@@ -6,3 +6,4 @@ tests
 docs
 demo-library
 *.md
+!app/p1s-extruder-jam.md

@@ -47,6 +47,7 @@ from .spools import make_router as spools_router
 from .slicing import SlicerClient, client_from_env
 from .slicing import make_router as slicer_router
 from .store import Store
+from .wiki import make_router as wiki_router
 from .tags import Tags, clean_tag
 from .orientation import Orientations
 from .orientation import clean as clean_orientation
@@ -1008,6 +1009,7 @@ def create_app(
     app.include_router(parametric_router(slicer, resolve, scanner.scan, make_id, orientations, store))
     guides = Guides(settings.library, settings.data, store)
     app.state.guides = guides
+    app.include_router(wiki_router(settings.data / "printpantry.db"))
     app.include_router(guides_router(guides, lambda mid: lib().models.get(mid)))
 
     # ------------------------------------------------------------ UI

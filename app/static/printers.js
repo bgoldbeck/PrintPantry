@@ -658,6 +658,7 @@ export async function printersPage(view) {
         <div class="printer-head"><h2><span class="badge printer" style="--c:${p.color}">${esc(p.name)}</span></h2>
           <span data-state></span></div>
         ${p.can_camera ? `<div class="cam"><img alt="${esc(p.name)} camera" class="nocam"><span class="cam-age" data-age></span></div>` : ""}
+        ${p.id === "p1s" ? '<a class="wiki-help" href="#/wiki/p1s-extruder-jam">Filament jam or stuck cutter? Open repair guide →</a>' : ""}
         <div data-body></div>
       </section>`).join("")}</div>
     <section class="panel flow-panel" data-flow-panel></section>`;

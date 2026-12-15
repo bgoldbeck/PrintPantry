@@ -1717,3 +1717,24 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
 .sound-ctl .sound-toggle svg { width: 17px; height: 17px; flex: none; }
 .sound-ctl .sound-toggle.on { color: var(--accent); border-color: var(--accent); }
 .sound-ctl .sound-hint { font-size: .82rem; color: var(--ink-2); }
+
+/* Workshop wiki */
+.wiki { max-width: 860px; margin: 0 auto; overflow-wrap: anywhere; }
+.wiki .page-head { margin-bottom: 16px; }
+.wiki-topic { font-size: .82rem; color: var(--accent); font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.wiki-link { display: block; color: var(--ink-2); text-decoration: none; margin: 14px 0; }
+.wiki-link:hover, .wiki-link:focus-visible { border-color: var(--accent); }
+.wiki-link h2 { color: var(--ink); margin: 6px 0 10px; }
+.wiki-help { display: inline-block; margin: 10px 0; font-size: .92rem; }
+.wiki-find, .wiki-form input { background: var(--surface); color: var(--ink); font: inherit; width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); }
+.wiki-form { width: min(780px, 94vw); max-height: 88vh; overflow: auto; }
+.wiki-form label { display: grid; gap: 6px; margin-bottom: 12px; }
+.wiki-form .guide-editor { min-height: 35vh; }
+.wiki-form [role=alert] { color: var(--accent); }
+.wiki-photos { display: flex; flex-wrap: wrap; gap: 12px; }
+.wiki-photo { flex: 1 1 230px; max-width: 480px; font-size: .9rem; }
+.wiki-photo img { display: block; width: 100%; max-height: 340px; object-fit: contain; border-radius: 10px; margin-bottom: 5px; }
+@media (min-width: 641px) and (max-width: 1120px) {
+  .topbar { flex-wrap: wrap; }
+  .top-nav { order: 2; width: 100%; overflow-x: auto; }
+}
