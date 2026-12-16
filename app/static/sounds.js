@@ -1,5 +1,4 @@
-// Printer sounds: a soft chime when a print starts and an alert when a printer
-// reports a problem. Both are synthesised with WebAudio (no sound files).
+// Web Audio chimes for print starts, successful finishes and printer problems.
 // On/off is saved per browser in localStorage; default on.
 //
 // Each sound plays once per event: the first status a page sees is only a
@@ -86,7 +85,19 @@ function playError(c) {
   }
 }
 
-const SOUNDS = { start: playStart, error: playError };
+// A slower descending bell phrase resolves to a sustained C major chord.
+function playFinish(c) {
+  const out = master(c, 0.6);
+  const t = c.currentTime + 0.03;
+  for (const [freq, offset, dur, gain] of [
+    [987.77, 0, 0.5, 0.28], [783.99, 0.18, 0.5, 0.28],
+    [523.25, 0.4, 1.4, 0.32], [659.25, 0.4, 1.2, 0.16], [783.99, 0.4, 1.2, 0.13],
+  ]) {
+    tone(c, out, { freq, start: t + offset, dur, gain });
+  }
+}
+
+const SOUNDS = { start: playStart, finish: playFinish, error: playError };
 
 // force: play even when sounds are off (the Test buttons).
 export function playSound(kind, force = false) {
@@ -101,7 +112,7 @@ export function playSound(kind, force = false) {
 }
 
 // ---------------------------------------------------------------- events
-const seen = new Map(); // printer id -> {state, problem}
+const seen = new Map(); // printer id -> {state, problem, file}
 
 function problemKey(st) {
   const p = st.problem;
@@ -128,14 +139,21 @@ const ERROR_STATES = new Set(["error", "failed"]);
 // Called with every fresh /api/printers list.
 export function printerSounds(printers) {
   for (const p of printers || []) {
-    if (!p?.configured) continue;
-    const st = p.status || {};
-    const now = { state: st.online ? st.state : "offline", problem: problemKey(st) };
+    // A connection gap is not a job transition. Keep the last known state.
+    if (!p?.configured) { if (p) seen.delete(p.id); continue; }
+    const st = p.status;
+    if (!st?.online) continue;
+    const now = { state: st.state, problem: problemKey(st), file: st.file };
     const before = seen.get(p.id);
     seen.set(p.id, now);
     if (!before) continue; // first look after page load: baseline only
     if (now.state === "printing" && !["printing", "paused"].includes(before.state)) {
       if (claim(`${p.id}|start|${st.file || ""}`, 60 * 1000)) playSound("start");
+    }
+    if (now.state === "complete" && !now.problem && ["printing", "paused"].includes(before.state)
+        && (!now.file || !before.file || now.file === before.file)
+        && soundsEnabled() && !soundsBlocked()) {
+      if (claim(`${p.id}|finish|${now.file || before.file || ""}`, 30000)) playSound("finish");
     }
     const newProblem = now.problem && now.problem !== before.problem;
     const newErrorState = ERROR_STATES.has(now.state) && !ERROR_STATES.has(before.state);

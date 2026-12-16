@@ -308,9 +308,10 @@ export function startPrinterDock(el) {
 
   (async function loop() {
     for (;;) {
-      if (!document.hidden) await loadPrinters();
+      // Keep notifications live in an audio-enabled background tab without polling cameras.
+      if (!document.hidden || (soundsEnabled() && !soundsBlocked())) await loadPrinters();
       const busy = (PRINTERS || []).some((p) => ["busy", "warn"].includes(printerState(p).kind));
-      await new Promise((r) => setTimeout(r, busy ? 4000 : 6000));
+      await new Promise((r) => setTimeout(r, document.hidden ? 15000 : busy ? 4000 : 6000));
     }
   })();
 }
@@ -790,12 +791,13 @@ export async function printersPage(view) {
     const on = soundsEnabled();
     soundBox.innerHTML = `
       <button type="button" class="small ghost sound-toggle${on ? " on" : ""}" data-sound-toggle aria-pressed="${on}"
-        title="${on ? "Sounds are on: a chime when a print starts, an alert when a printer has a problem. Click to turn off." : "Sounds are off. Click to turn on."}">
+        title="${on ? "Sounds are on for print starts, finishes and printer problems. Click to turn off." : "Sounds are off. Click to turn on."}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M11 5 6 9H2v6h4l5 4V5Z"/>${on ? '<path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>' : '<path d="m22 9-6 6"/><path d="m16 9 6 6"/>'}
         </svg>Sounds ${on ? "on" : "off"}</button>
       <details class="sound-tests"><summary>Test sounds</summary>
       <button type="button" class="small ghost" data-sound-test="start" title="Play the print-started chime">Test start</button>
+      <button type="button" class="small ghost" data-sound-test="finish" title="Play the print-finished chime">Test finish</button>
       <button type="button" class="small ghost" data-sound-test="error" title="Play the problem alert">Test error</button></details>
       ${on && soundsBlocked() ? `<span class="sound-hint" title="Browsers only allow sound after you click or type on the page">Click anywhere to allow sound</span>` : ""}`;
   }
