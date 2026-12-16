@@ -412,6 +412,25 @@ def test_paused_tangle_explained_with_unset_heads(u1, fake):
     assert "T3, T4" in st.blockers[0]["title"]
 
 
+@pytest.mark.parametrize("coded", [True, False])
+def test_u1_spaghetti_pause(u1, fake, coded):
+    data = fake.status()
+    job = data["print_stats"]
+    job.update(state="paused", message="detected noodle")
+    if coded:
+        job["exception"] = dict(id=532, index=0, code=2, message="detected noodle", level=2)
+        job["message"] = ""
+    st = u1.parse(data)
+    issue = st.problem
+    assert issue["code"] == "532-2" and issue["head"] is None
+    assert "spaghetti" in issue["title"].lower() and "false alarm" in issue["detail"]
+    assert issue["raw"] == "detected noodle" and issue["action"] == ""
+    assert "Cancel" in issue["fix"][1] and "Resume" in issue["fix"][2]
+    assert not fake.gcode
+    job.update(state="printing")
+    assert u1.parse(data).problem is None
+
+
 def test_no_problem_while_printing(u1, fake):
     fake.state = "printing"
     st = u1.poll()

@@ -5,7 +5,7 @@ The Snapmaker U1's Klipper puts its last error in ``print_stats.exception`` as
 toolhead errors. The codes below come from the U1's own Klipper source
 (Snapmaker/u1-klipper, checked Nov 2026): ``id`` 523 is a toolhead/filament
 problem, 531 a print-job problem, 522/526/527 the mainboard or heaters, 529 a
-bad G-code command, 530 bed levelling.
+bad G-code command, 530 bed levelling. The 532-2 camera alert was observed on a live U1.
 
 A problem is a dict the UI can show as is:
 ``{title, detail, fix: [steps], head: int | None, code, raw, action}``, where
@@ -20,6 +20,16 @@ from pathlib import Path
 
 # (id, code) -> (title, detail, fix steps, action). "{t}" is the toolhead name (T1..T4).
 U1_CODES: dict[tuple[int, int], tuple[str, str, list[str], str]] = {
+    (532, 2): (
+        "Possible spaghetti detected",
+        "The U1 camera spotted what looks like loose filament. A stray strand in the background "
+        "can look similar, so this may be a false alarm.",
+        ["Check the camera view for loose loops or a shifted part. If the view is unclear, inspect in person.",
+         "Cancel the print if the part has lifted or shifted, or filament is piling up.",
+         "If paused, choose Resume only if the part is secure, the layers look intact and the nozzle path is clear. "
+         "Watch the next few layers. If the alert returns, inspect again before resuming."],
+        "",
+    ),
     (523, 0): (
         "{t} ran out of filament",
         "The filament sensor on {t} stopped seeing filament, so the printer paused.",
@@ -143,6 +153,8 @@ def u1_text(text: str) -> dict | None:
     """Recognise a U1 error message (e.g. a refused RESUME) without a code."""
     if not text:
         return None
+    if re.search(r"\bdetected (?:noodles?|spaghetti)\b|\bspaghetti detected\b", text, re.I):
+        return problem(532, 2, None, text)
     if m := NOT_EDITED.search(text):
         return problem(523, 39, int(m.group(1)), text)
     if m := RUNOUT.search(text):
