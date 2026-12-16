@@ -250,6 +250,49 @@ def test_import_api_validation(client):
     assert client.get("/api/import/nope").status_code == 404
 
 
+def test_printables_browser_zip(client, library):  # noqa: F811
+    import io
+    import time
+    import zipfile
+
+    def blocked(request):
+        if request.method == "POST" and "getDownloadLink" in json.loads(request.content)["query"]:
+            return httpx.Response(200, json={"data": {"getDownloadLink": {
+                "ok": False, "errors": [{"messages": ["turnstile_verification_failed"]}]}}})
+        return printables_handler(request)
+
+    with httpx.Client(transport=httpx.MockTransport(blocked)) as http:
+        client.imp.http = http
+        job = client.imp.run_sync("https://www.printables.com/model/3161-3d-benchy", "Toys", "My boat")
+        assert job.state == "error" and job.archive_url.endswith("3161-3d-benchy/files")
+        assert "turnstile" not in job.error
+
+        def upload(job, name):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("3dbenchy.stl", b"solid abc")
+                z.writestr(name, b"3mf!")
+                z.writestr("../ignored.txt", b"skip")
+            r = client.post(f"/api/import/{job.id}/archive", content=buf.getvalue())
+            assert r.status_code == 200
+            new = client.imp.jobs[r.json()["id"]]
+            for _ in range(200):
+                if new.finished:
+                    break
+                time.sleep(0.01)
+            return new
+
+        folder = library / "Toys" / "My boat"
+        bad = upload(job, "wrong.3mf")
+        assert bad.state == "error" and bad.archive_url and not folder.exists()
+        good = upload(bad, "benchy.3mf")
+        assert good.state == "done", good.error
+        assert (folder / "benchy.3mf").read_bytes() == b"3mf!"
+        assert not (folder.parent / "ignored.txt").exists()
+        assert json.loads((folder / "pantry-source.json").read_text("utf8"))["author"] == "CreativeTools"
+        assert client.post(f"/api/import/{good.id}/archive", content=b"").status_code == 400
+
+
 def test_job_progress_math():
     from app.importer import Job
 

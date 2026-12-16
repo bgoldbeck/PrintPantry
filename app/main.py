@@ -9,6 +9,7 @@ import os
 import re
 import filecmp
 import shutil
+import tempfile
 import threading
 import time
 import zipfile
@@ -878,6 +879,24 @@ def create_app(
             job = imp.start(body.url, body.category, body.name, body.tags)
         except ImportError_ as exc:
             raise HTTPException(400, str(exc)) from None
+        return job.to_json()
+
+    @app.post("/api/import/{job_id}/archive")
+    async def import_archive(job_id: str, request: Request):
+        failed = imp.jobs.get(job_id)
+        if not failed or failed.state != "error" or not failed.archive_url:
+            raise HTTPException(400, "Start a Printables link import first.")
+        archive = tempfile.TemporaryFile()
+        try:
+            async for chunk in request.stream():
+                if archive.tell() + len(chunk) > 256 * 1024 * 1024:
+                    raise HTTPException(413, "Choose a ZIP up to 256 MB.")
+                archive.write(chunk)
+            archive.seek(0)
+            job = imp.start(failed.url, *failed.retry_settings, archive=archive)
+        except BaseException:
+            archive.close()
+            raise
         return job.to_json()
 
     @app.get("/api/import")

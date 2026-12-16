@@ -1890,11 +1890,33 @@ function openImport(prefill = "", resume = null) {
         <p class="muted progress-text"><span>${esc(job.step)}</span><span>${bytes ? `${bytes} · ` : ""}${pct}% · ${secs}s</span></p>
         <p class="muted">You can close this; the import keeps going and the Import button shows its progress.</p>` : ""}
       ${job.state === "error" ? `<div class="notice error">${esc(job.error)}</div>` : ""}
+      ${job.archive_url ? `<div class="notice">
+        <p><a href="${esc(job.archive_url)}" target="_blank" rel="noopener noreferrer">Open Printables files ↗</a>
+        and select <strong>All model files</strong>. Return here with the downloaded ZIP.</p>
+        <label>Import ZIP (up to 256 MB) <input type="file" accept=".zip,application/zip" data-archive></label>
+        <div role="status" data-archive-status></div></div>` : ""}
       ${job.state === "done" ? doneHtml() : ""}
       <div class="dialog-actions" style="margin-top:16px">
         <button type="button" class="ghost" data-close>${job.state === "running" ? "Hide" : "Close"}</button>
         ${job.state === "done" ? `<button type="button" data-another class="ghost">Import another</button><button type="button" data-open-model>Open model</button>` : ""}</div>`;
     dlg.querySelector("[data-close]").onclick = () => dlg.close();
+    const archive = dlg.querySelector("[data-archive]");
+    if (archive) archive.onchange = async () => {
+      const file = archive.files[0];
+      if (!file) return;
+      archive.disabled = true;
+      const status = dlg.querySelector("[data-archive-status]");
+      status.textContent = "Uploading ZIP…";
+      try {
+        const next = await api(`/api/import/${job.id}/archive`, { method: "POST", body: file });
+        watchImports();
+        if (dlg.open && archive.isConnected) progress(next);
+      } catch (err) {
+        status.textContent = err.message;
+        archive.value = "";
+        archive.disabled = false;
+      }
+    };
     if (job.state === "running") {
       timer = setTimeout(async () => {
         try { progress(await api(`/api/import/${job.id}`)); } catch { timer = setTimeout(() => progress(job), 2000); }

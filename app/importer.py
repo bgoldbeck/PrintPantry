@@ -29,9 +29,12 @@ import html
 import json
 import logging
 import re
+import shutil
+import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -176,6 +179,40 @@ _DOWNLOAD = """mutation GetDownloadLink($id: ID!, $modelId: ID!, $fileType: Down
     ok errors { field messages } output { link } } }"""
 
 
+class BrowserDownloadNeeded(ImportError_):
+    pass
+
+
+def stage_printables(archive, plan, staging):
+    """Only unpack listed models to server-chosen names, never extract ZIP paths."""
+    def key(name):
+        # Printables sometimes turns spaces and punctuation into hyphens in ZIPs.
+        stem, ext = Path(name).stem, Path(name).suffix
+        return re.sub(r"[\W_]+", "-", stem.casefold()).strip("-"), ext.lower()
+
+    with zipfile.ZipFile(archive) as z:
+        entries = {}
+        for item in z.infolist():
+            if not item.is_dir():
+                entries.setdefault(key(item.filename), []).append(item)
+        total = 0
+        used = set()
+        for i, f in enumerate(plan.files, 1):
+            matches = [m for m in entries.get(key(f.name), []) if m.file_size == f.size]
+            if len(matches) != 1 or not 0 < f.size <= MAX_FILE_BYTES:
+                raise ImportError_(f"Cannot match {f.name} in this ZIP. Choose All model files on Printables.")
+            if matches[0] in used or matches[0].flag_bits & 1:
+                raise ImportError_("Choose the original Printables ZIP without encrypted or duplicate files.")
+            used.add(matches[0])
+            total += f.size
+            if total > MAX_FILE_BYTES:
+                raise ImportError_("The uncompressed models exceed 1 GB.")
+            with z.open(matches[0]) as src, (staging / str(i)).open("xb") as dst:
+                shutil.copyfileobj(src, dst, length=256 * 1024)
+                if dst.tell() != f.size:
+                    raise ImportError_(f"Incomplete file in ZIP: {f.name}")
+
+
 class Printables:
     def __init__(self, http: httpx.Client):
         self.http = http
@@ -236,6 +273,8 @@ class Printables:
         out = d.get("getDownloadLink") or {}
         link = (out.get("output") or {}).get("link")
         if not out.get("ok") or not link:
+            if "turnstile_verification_failed" in str(out.get("errors")):
+                raise BrowserDownloadNeeded("Printables needs browser verification before downloading this model.")
             raise ImportError_(f"Printables wouldn't give a download link: {out.get('errors')}")
         return link
 
@@ -534,6 +573,8 @@ class Job:
     pictures_total: int = 0
     pictures_done: int = 0
     finished: float = 0
+    archive_url: str = ""
+    retry_settings: tuple = ()
 
     def progress(self) -> float:
         """0..1 overall: info 5%, files 5-75%, pictures 75-95%, saving 95-100%."""
@@ -550,7 +591,9 @@ class Job:
         return 0.97
 
     def to_json(self) -> dict:
-        return {**vars(self), "progress": round(self.progress(), 3)}
+        data = vars(self).copy()
+        data.pop("retry_settings")
+        return {**data, "progress": round(self.progress(), 3)}
 
 
 def suggest_category(site_categories: list[str], existing: list[str]) -> str:
@@ -647,7 +690,7 @@ class Importer:
             raise ImportError_(f"Couldn't reach {site.title()}: {exc}") from None
 
     # -- running
-    def start(self, url: str, category: str, name: str = "", tags: list[str] | None = None) -> Job:
+    def start(self, url: str, category: str, name: str = "", tags: list[str] | None = None, *, archive=None) -> Job:
         category = safe_name(category, "")
         if not category:
             raise ImportError_("Pick a category.")
@@ -657,7 +700,7 @@ class Importer:
         # forget old finished jobs
         for old in [j for j in self.jobs.values() if j.state != "running" and time.time() - j.started > 3600]:
             self.jobs.pop(old.id, None)
-        threading.Thread(target=self._run, args=(job, category, name, tags or []), daemon=True).start()
+        threading.Thread(target=self._run, args=(job, category, name, tags or [], archive), daemon=True).start()
         return job
 
     def recent(self) -> list[dict]:
@@ -672,15 +715,23 @@ class Importer:
         self._run(job, safe_name(category, "Uncategorized"), name, tags or [])
         return job
 
-    def _run(self, job: Job, category: str, name: str, extra_tags: list[str]) -> None:
+    def _run(self, job: Job, category: str, name: str, extra_tags: list[str], archive=None) -> None:
         with self._lock:
             try:
-                self._do(job, category, name, extra_tags)
+                if archive is None:
+                    self._do(job, category, name, extra_tags)
+                else:
+                    with archive, tempfile.TemporaryDirectory() as tmp:
+                        self._do(job, category, name, extra_tags, archive, Path(tmp))
                 job.state, job.phase = "done", "done"
                 job.step = "Done"
                 log.info("imported %s into %s (%d files)", job.url, job.folder, len(job.done_files))
-            except ImportError_ as exc:
-                job.state, job.error = "error", str(exc)
+            except (zipfile.BadZipFile, ImportError_) as exc:
+                if isinstance(exc, BrowserDownloadNeeded) or archive is not None:
+                    job.archive_url = job.url.rstrip("/") + "/files"
+                    job.retry_settings = (category, name, extra_tags)
+                job.error = "Choose a valid Printables ZIP." if isinstance(exc, zipfile.BadZipFile) else str(exc)
+                job.state = "error"
             except httpx.HTTPError as exc:
                 job.state, job.error = "error", f"Download failed: {exc}"
             except OSError as exc:
@@ -705,10 +756,15 @@ class Importer:
         except OSError:
             pass
 
-    def _do(self, job: Job, category: str, name: str, extra_tags: list[str]) -> None:
+    def _do(self, job: Job, category: str, name: str, extra_tags: list[str], archive=None, staging=None) -> None:
         plan = self.plan(job.url)
+        if plan.site == "Printables":
+            job.url = plan.url
         job.title = plan.title
         job.note = plan.note
+        if archive is not None:
+            job.step = "Checking the model files in your ZIP"
+            stage_printables(archive, plan, staging)
         folder_name = safe_name(name or plan.title)
         folder = self._folder(category, folder_name, plan)
         rel = f"{category}/{folder.name}"
@@ -723,8 +779,29 @@ class Importer:
             if dest.exists() and f.size and dest.stat().st_size == f.size:
                 job.skipped.append(fname)
                 continue
+            if staging is not None:
+                if dest.exists():
+                    raise ImportError_(f"{fname} already exists with a different size. Choose another model name.")
+                with (staging / str(i)).open("rb") as src, dest.open("xb") as dst:
+                    try:
+                        shutil.copyfileobj(src, dst)
+                        dst.flush()
+                    except OSError:
+                        dst.close()
+                        dest.unlink(missing_ok=True)
+                        raise
+                job.done_files.append(fname)
+                continue
             job.step = f"Getting the download link for {fname}"
-            link = f.url or f.resolve()
+            try:
+                link = f.url or f.resolve()
+            except BrowserDownloadNeeded:
+                # Keep a partially downloaded new folder identifiable for a ZIP retry.
+                source = folder / SOURCE_FILE
+                if job.done_files and not source.exists():
+                    source.write_text(json.dumps({"site": plan.site, "id": plan.id, "url": plan.url,
+                                                  "title": plan.title, "files": job.done_files}), "utf-8")
+                raise
             job.step = f"Downloading {fname}" + (f" ({i} of {len(plan.files)})" if len(plan.files) > 1 else "")
             self._download(link, dest, job=job)
             job.done_files.append(fname)
