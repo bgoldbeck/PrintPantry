@@ -41,6 +41,8 @@ OBJECTS = (
     "print_task_config",
     "led%20cavity_led",  # the U1's white chamber light
     *EXTRUDERS,
+    "filament_feed%20left", "filament_feed%20right", "idle_timeout",
+    "gcode_macro%20AUTO_FEEDING_BATCH",
 )
 STATE_MAP = {
     "standby": "idle",
@@ -209,6 +211,24 @@ class MoonrakerPrinter(Printer):
         res = self._get(f"/printer/objects/query?{query}") or {}
         return self.parse(res.get("status", {}))
 
+    @staticmethod
+    def _feeders(s):
+        cfg = s.get("print_task_config") or {}
+        result = []
+        for index in range(4):
+            bank = "left" if index < 2 else "right"
+            channel = (s.get(f"filament_feed {bank}") or {}).get(f"extruder{index}") or {}
+            state = str(channel.get("channel_state", "unknown"))
+            error = channel.get("channel_error")
+            material = _known(_at(cfg.get("filament_type"), index, "")).upper()
+            ready = (state == "load_finish" and error == "ok" and channel.get("module_exist") is True
+                     and channel.get("filament_detected") is True and channel.get("disable_auto") is False
+                     and _at(cfg.get("filament_soft"), index) is False
+                     and _at(cfg.get("filament_exist"), index) is True
+                     and material and not any(t in material for t in ("TPU", "TPE", "FLEX")))
+            result.append({"state": state, "can_unload": bool(ready), "error": error if error != "ok" else None})
+        return result
+
     def parse(self, s: dict) -> Status:
         st = Status(online=True)
         hooks = s.get("webhooks", {})
@@ -250,6 +270,7 @@ class MoonrakerPrinter(Printer):
 
         cfg = s.get("print_task_config") or {}
         self._task_cfg = cfg
+        st.feeders = self._feeders(s)
         self._problems(st, ps, cfg)
         types = cfg.get("filament_type") or []
         count = max(len(types), sum(1 for n in EXTRUDERS if n in s))
@@ -264,7 +285,10 @@ class MoonrakerPrinter(Printer):
                     color=_color(_at(cfg.get("filament_color_rgba"), i) or _at(cfg.get("filament_color"), i)) if kind else "",
                     vendor=_known(_at(cfg.get("filament_vendor"), i, "")) if kind else "",
                     loaded=bool(exist) if exist is not None else None,
-                    active=(active == EXTRUDERS[i]) if i < len(EXTRUDERS) else False,
+                    active=(
+                        active == EXTRUDERS[i]
+                        and (s.get(active, {}).get("real_extruder_stats") in (None, [active, 0]))
+                    ) if i < len(EXTRUDERS) else False,
                 )
             )
         return st
@@ -571,6 +595,76 @@ class MoonrakerPrinter(Printer):
             if p:
                 raise PrinterError(f"{p['title']}. {' '.join(p['fix'][:1])}") from exc
             raise
+        self.refresh()
+
+    def maintenance(self, tool: str, value: int, head: int = 0) -> None:
+        """Operate the U1 heaters and make a short move on an attached tool."""
+        if type(value) is not int or type(head) is not int or not 0 <= head < len(EXTRUDERS):
+            raise PrinterError("Choose a valid maintenance control and toolhead")
+        if self.calibration_running:
+            raise PrinterError("Wait for the printer calibration to finish")
+
+        # Read directly before sending a command so stale browser or polling
+        # data cannot enable maintenance while the printer is running.
+        name = EXTRUDERS[head]
+        sensor = f"filament_motion_sensor {RUNOUT_SENSORS[head]}"
+        query = (*OBJECTS, quote(sensor)) if tool in ("extrude", "retract", "unload") else OBJECTS
+        try:
+            res = self._get(f"/printer/objects/query?{'&'.join(query)}") or {}
+        except httpx.HTTPError as exc:
+            raise PrinterError("The printer is offline. Check the connection and try again.") from exc
+        live = res.get("status", {})
+        job = live.get("print_stats") or {}
+        if (live.get("webhooks") or {}).get("state") != "ready":
+            raise PrinterError("Wait until the printer reports that it is ready")
+        if STATE_MAP.get(job.get("state")) not in IDLE_STATES or (live.get("virtual_sdcard") or {}).get("is_active"):
+            raise PrinterError("Wait for the printer to finish or cancel the job")
+        if job.get("exception"):
+            raise PrinterError("Clear the printer fault before starting maintenance")
+
+        nozzle = live.get(name) or {}
+        feeders = self._feeders(live)
+        if ((live.get("idle_timeout") or {}).get("state") == "Printing"
+                or (live.get("gcode_macro AUTO_FEEDING_BATCH") or {}).get("doing")
+                or any(f["state"].startswith(("load_", "unload_")) and f["state"] not in (
+                    "load_finish", "unload_finish", "load_fail", "unload_fail")
+                       for f in feeders)):
+            raise PrinterError("Wait for the current printer operation to finish")
+        if tool == "unload" and value == 0:
+            motion = live.get(sensor) or {}
+            if (not nozzle or not feeders[head]["can_unload"] or motion.get("filament_detected") is not True
+                    or motion.get("enabled") is not True):
+                raise PrinterError(f"Check the T{head + 1} feeder and sensors. Automatic unload requires rigid filament.")
+            # Same two firmware stages as SM_PRINT_END_AUTO_UNLOAD_FILAMENT.
+            script = (f"AUTO_FEEDING EXTRUDER={head} UNLOAD=1 STAGE=prepare\n"
+                      f"AUTO_FEEDING EXTRUDER={head} UNLOAD=1 STAGE=doing")
+        elif tool == "cool" and value == 0:
+            script = "TURN_OFF_HEATERS"
+        elif tool == "bed" and 0 <= value <= 100 and live.get("heater_bed"):
+            script = f"SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET={value}"
+        elif tool == "nozzle" and 0 <= value <= 260 and nozzle:
+            script = f"SET_HEATER_TEMPERATURE HEATER={name} TARGET={value}"
+        elif tool in ("extrude", "retract") and value == 5:
+            active = (live.get("toolhead") or {}).get("extruder")
+            if active != name or nozzle.get("real_extruder_stats") != [name, 0] or nozzle.get("activating_move"):
+                raise PrinterError(f"Attach T{head + 1} using the printer before moving filament")
+            filament = live.get(sensor) or {}
+            if filament.get("enabled") is not True or filament.get("filament_detected") is not True:
+                raise PrinterError(f"Load filament and check that the T{head + 1} filament sensor is enabled")
+            actual, target = nozzle.get("temperature"), nozzle.get("target")
+            if (nozzle.get("can_extrude") is not True or not isinstance(actual, (int, float))
+                    or not isinstance(target, (int, float)) or not 190 <= target <= 260
+                    or not 190 <= actual <= 265 or abs(actual - target) > 5):
+                raise PrinterError("Heat the nozzle to the spool temperature and wait until it is within 5 °C")
+            distance = 5 if tool == "extrude" else -5
+            script = ("SAVE_GCODE_STATE NAME=PP_MAINTENANCE\nM83\n"
+                      f"G1 E{distance} F120\nRESTORE_GCODE_STATE NAME=PP_MAINTENANCE\nM400")
+        else:
+            raise PrinterError("This maintenance action is unavailable for the selected heater or value")
+        try:
+            self._post("/printer/gcode/script", timeout=240.0 if tool == "unload" else 20.0, params={"script": script})
+        except httpx.HTTPError as exc:
+            raise PrinterError("The printer did not confirm the maintenance command. Check its status before retrying.") from exc
         self.refresh()
 
     # ------------------------------------------------------------ filament

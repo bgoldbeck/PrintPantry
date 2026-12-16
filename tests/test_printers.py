@@ -570,3 +570,56 @@ def test_print_when_sliced(tmp_path, library, u1, fake):  # noqa: F811
         s = _wait_sending(c)
         assert s["state"] == "sent", s
         assert fake.uploaded and fake.started and s["file"] == gcode["name"]
+
+
+def test_u1_unload_guards_and_target(pclient, fake):
+    state = fake.status()
+    fake.status = lambda: state
+    state["print_task_config"]["filament_soft"] = [False] * 4
+    state["filament_feed right"] = {"extruder2": dict(channel_state="load_finish", channel_error="ok",
+        module_exist=True, filament_detected=True, disable_auto=False)}
+    state["filament_motion_sensor e2_filament"] = dict(enabled=True, filament_detected=True)
+    path = "/api/printers/u1/maintenance/unload"
+    body = dict(head=2, confirmed=True, value=0)
+    for change in [dict(confirmed=False), dict(head=None), dict(head=True), dict(head=4), dict(head=0)]:
+        assert pclient.post(path, json={**body, **change}).status_code >= 400
+    for obj, key, bad in [(state["print_stats"], "state", "printing"),
+                          (state["filament_motion_sensor e2_filament"], "enabled", False),
+                          (state["print_task_config"], "filament_soft", [True] * 4)]:
+        old, obj[key] = obj[key], bad
+        assert pclient.post(path, json=body).status_code == 409
+        obj[key] = old
+    assert not fake.gcode
+    assert pclient.post(path, json=body).status_code == 200
+    assert fake.gcode == ["AUTO_FEEDING EXTRUDER=2 UNLOAD=1 STAGE=prepare\nAUTO_FEEDING EXTRUDER=2 UNLOAD=1 STAGE=doing"]
+
+
+def test_u1_maintenance(pclient, fake):
+    state = fake.status()
+    fake.status = lambda: state
+    def command(key, value):
+        return pclient.post("/api/printers/u1/maintenance/" + key, json=dict(head=1, confirmed=True, value=value))
+    assert command("nozzle", 261).status_code == 409
+    assert command("nozzle", 220).status_code == 200
+    assert "HEATER=extruder1 TARGET=220" in fake.gcode[-1]
+    assert command("bed", 55).status_code == 200
+    assert command("extrude", 5).status_code == 409
+    state["filament_motion_sensor e1_filament"] = dict(enabled=True, filament_detected=True)
+    state["extruder1"].update(temperature=220, target=220, can_extrude=True, real_extruder_stats=["extruder1", 1])
+    assert command("retract", 5).status_code == 409
+    state["extruder1"]["real_extruder_stats"][1] = 0
+    assert command("retract", 5).status_code == 200
+    assert "G1 E-5 F120" in fake.gcode[-1]
+    assert command("cool", 0).status_code == 200
+    assert fake.gcode[-1] == "TURN_OFF_HEATERS"
+
+
+def test_printer_network_check(pclient, fake, monkeypatch):
+    def offline(address, timeout):
+        assert address == ("u1.test", 7125)
+        raise TimeoutError
+    monkeypatch.setattr("app.printers.api.socket.create_connection", offline)
+    path = "/api/printers/u1/connection/"
+    assert pclient.post(path + "check").json()["reachable"] is False
+    assert pclient.post(path + "retry").json()["printer"]["address"] == "u1.test"
+    assert not fake.gcode

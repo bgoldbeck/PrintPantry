@@ -563,3 +563,12 @@ def test_restart_mid_print_keeps_the_same_job(p1s, tmp_path, monkeypatch):
     p1s.on_report(report(gcode_state="RUNNING", subtask_name="a.gcode.3mf"))
     p1s.refresh()
     assert [j["status"] for j in p1s.job_history()] == ["in_progress"]
+
+
+def test_manual_reconnect(watched):
+    assert watched.refresh().online
+    first = watched.links[0]
+    watched._link_state(False)
+    assert not watched._report and not watched._got_report.is_set()
+    assert watched.reconnect().online
+    assert first.stopped and len(watched.links) == 2

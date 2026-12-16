@@ -7,6 +7,7 @@ import logging
 import re
 import threading
 import time
+from urllib.parse import urlsplit
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
@@ -68,6 +69,7 @@ class Status:
     # rest is still on its way: toolheads may then show stale or blank trays.
     heads_settled: bool = True
     ams_feed: dict | None = None
+    feeders: list[dict] = field(default_factory=list)
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -170,6 +172,7 @@ class Printer:
     def __init__(self, profile):
         self.profile = profile
         self.status = Status()
+        self.last_online = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.configured = True
@@ -236,6 +239,7 @@ class Printer:
         st.updated_at = time.time()
         self.status = st
         if st.online:
+            self.last_online = st.updated_at
             for fn in STATUS_HOOKS:
                 try:
                     fn(self.profile.id)
@@ -496,6 +500,8 @@ class Printer:
             "color": p.color,
             "file_types": list(p.file_types),
             "configured": self.configured,
+            "last_online": self.last_online,
+            "address": getattr(self, "host", "") or urlsplit(getattr(self, "base_url", "")).hostname,
             "setup_hint": self.setup_hint,
             "can_print": self.can_print and self.configured,
             "can_camera": self.can_camera and self.configured,

@@ -389,7 +389,18 @@ dialog h2 { margin-top: 0; }
 
 /* ---------------------------------------------------------------- printers */
 .printer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 18px; }
-.printer-card { margin: 0; }
+.printer-card { margin: 0; min-width: 0; }
+.printer-network { color: var(--ink-2); font-size: .88rem; margin: 8px 0 12px; overflow-wrap: anywhere; }
+.printer-network summary { cursor: pointer; }
+.printer-network[open] { background: var(--surface); padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.printer-network[open] summary { margin-bottom: 8px; color: var(--ink); font-weight: 650; }
+.printer-network [role=status]:not(:empty) { margin-top: 8px; color: var(--ink); }
+.printer-card[data-offline=true] .cam { display: none; }
+.printer-card[data-offline=true] .printer-network { border-color: var(--accent); }
+.printer-card [data-maint-head] { padding: 6px; max-width: 100%; }
+.printer-card .file-actions { flex-wrap: wrap; align-items: center; }
+.printer-card .temps, .printer-card .tools { gap: 8px; flex-wrap: wrap; }
+.printer-card .p1-tools .hint { line-height: 1.45; }
 .printer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .printer-head h2 { margin: 0; }
 .state { font-weight: 700; font-size: .9rem; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); }
@@ -1713,6 +1724,8 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
 
 /* ---------------------------------------------------------------- printer sounds toggle */
 .sound-ctl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sound-tests summary { cursor: pointer; color: var(--ink-2); font-size: .9rem; }
+.sound-tests[open] summary { margin-bottom: 6px; }
 .sound-ctl .sound-toggle { display: inline-flex; align-items: center; gap: 6px; }
 .sound-ctl .sound-toggle svg { width: 17px; height: 17px; flex: none; }
 .sound-ctl .sound-toggle.on { color: var(--accent); border-color: var(--accent); }

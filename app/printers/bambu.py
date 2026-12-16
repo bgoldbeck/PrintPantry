@@ -384,6 +384,7 @@ class BambuPrinter(Printer):
         self._ftp = ftp_factory or (lambda: default_ftp(self.host, self.access_code))
         self._camera = camera or (lambda: default_camera(self.host, self.access_code))
         self.link = None
+        self._link_lock = threading.RLock()
         self._report: dict = {}
         self._report_lock = threading.Lock()
         self._got_report = threading.Event()
@@ -416,14 +417,39 @@ class BambuPrinter(Printer):
 
     # ------------------------------------------------------------ connection
     def _ensure_link(self):
-        if self.link is None:
-            self.link = self._link_factory(self.on_report, self._link_state)
-            self.link.start()
-        return self.link
+        with self._link_lock:
+            if self.link is None:
+                def report(data):
+                    if self.link is link:
+                        self.on_report(data)
+
+                def state(up):
+                    if self.link is link:
+                        self._link_state(up)
+
+                link = self._link_factory(report, state)
+                self.link = link
+                link.start()
+            return self.link
+
+    def reconnect(self):
+        with self._link_lock:
+            self._relink("manual retry")
+            self._ensure_link()
+        self._got_report.wait(3)
+        return self.refresh()
 
     def _link_state(self, up: bool) -> None:
         if up:
             self._pushed_at = NEVER  # ask for a full report right away
+        else:
+            self._invalidate_report()
+
+    def _invalidate_report(self):
+        with self._report_lock:
+            self._report.clear()
+            self._got_report.clear()
+            self._status_at = NEVER
 
     def stop(self) -> None:
         super().stop()
@@ -460,13 +486,14 @@ class BambuPrinter(Printer):
         # full report that changes nothing doesn't ask again.)
         if changed:
             self._ams_dirty = True
-        if p.get("command") == "push_status" or "gcode_state" in p:
+        if "gcode_state" in p:
             self._got_report.set()
 
     # ------------------------------------------------------------ status
     def _relink(self, why: str) -> None:
         log.warning("P1S link: %s; starting a fresh MQTT connection", why)
         old, self.link = self.link, None
+        self._invalidate_report()
         if old is not None:
             try:
                 old.stop()
@@ -494,6 +521,10 @@ class BambuPrinter(Printer):
                 pass
 
     def poll(self) -> Status:
+        with self._link_lock:
+            return self._poll_link()
+
+    def _poll_link(self) -> Status:
         self._watch_link()
         link = self._ensure_link()
         if not link.connected:

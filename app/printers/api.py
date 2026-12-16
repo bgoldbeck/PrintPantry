@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import socket
+from urllib.parse import urlsplit
 import threading
 import time
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool, StrictInt
 
 from . import IDLE_STATES, PrinterError, PrinterHub
 from .base import shown_heads
@@ -22,8 +24,9 @@ EXTRA_CHECKS: list = []
 
 
 class MaintenanceRequest(BaseModel):
-    confirmed: bool
-    value: int
+    head: StrictInt | None = None
+    confirmed: StrictBool
+    value: StrictInt
 
 
 class FeedRequest(BaseModel):
@@ -324,6 +327,38 @@ def make_router(hub: PrinterHub, resolve, on_start=None) -> APIRouter:
             raise HTTPException(400, str(exc)) from exc
         return p.to_json()
 
+    @router.post("/{printer_id}/connection/{operation}")
+    def connection(printer_id: str, operation: str):
+        p = get(printer_id)
+        if operation not in ("check", "retry") or not p.configured:
+            raise HTTPException(400, "Choose a configured printer and connection action")
+        lock = starting[printer_id]
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "Wait for the current printer command to finish.")
+        try:
+            if operation == "retry":
+                if p.calibration_running:
+                    raise HTTPException(409, "Wait for calibration to finish.")
+                if hasattr(p, "reconnect") and not p.status.online:
+                    p.reconnect()
+                else:
+                    p.refresh()
+                return {"printer": p.to_json(), "reachable": p.status.online}
+            # Probe only the configured control service. No credentials or print commands.
+            if printer_id == "p1s":
+                address = (p.host, 8883)
+            else:
+                url = urlsplit(p.base_url)
+                address = (url.hostname, url.port or (443 if url.scheme == "https" else 80))
+            try:
+                with socket.create_connection(address, timeout=3):
+                    reachable = True
+            except OSError:
+                reachable = False
+            return {"printer": p.to_json(), "reachable": reachable}
+        finally:
+            lock.release()
+
     @router.post("/{printer_id}/maintenance/{tool}")
     def maintenance(printer_id: str, tool: str, req: MaintenanceRequest):
         p = get(printer_id)
@@ -333,7 +368,12 @@ def make_router(hub: PrinterHub, resolve, on_start=None) -> APIRouter:
         if not lock.acquire(blocking=False):
             raise HTTPException(409, "Printer busy")
         try:
-            p.maintenance(tool, req.value)
+            if printer_id == "u1":
+                if req.head is None:
+                    raise HTTPException(400, "Choose a toolhead")
+                p.maintenance(tool, req.value, head=req.head)
+            else:
+                p.maintenance(tool, req.value)
             return p.to_json()
         except PrinterError as exc:
             raise HTTPException(409, str(exc)) from exc
