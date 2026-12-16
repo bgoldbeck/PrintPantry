@@ -9,6 +9,7 @@ import os
 import re
 import filecmp
 import shutil
+import secrets
 import tempfile
 import threading
 import time
@@ -219,7 +220,7 @@ def create_app(
     limiter = LoginLimiter()
     app.state.login_limiter = limiter
     # Exact paths that work without a login, plus prefixes that check their own token.
-    open_exact = {"/login", "/healthz", "/static/style.css", "/static/favicon.svg"}
+    open_exact = {"/api/import-helper", "/login", "/healthz", "/static/style.css", "/static/favicon.svg"}
     open_prefixes = ("/api/dl/",)  # slicers fetch these with a signed link, no cookie
     unsafe = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -881,11 +882,69 @@ def create_app(
             raise HTTPException(400, str(exc)) from None
         return job.to_json()
 
+    # One temporary capability per failed import. Never send a browser session,
+    # API token, or arbitrary URL to the Windows helper.
+    tickets: dict[str, tuple[str, float]] = {}
+
+    @app.post("/api/import/{job_id}/helper")
+    async def start_helper(job_id: str, request: Request):
+        if not is_private(client_ip(peer(request), request.headers)):
+            raise HTTPException(403, "Import helper is available on the home network only.")
+        failed = imp.jobs.get(job_id)
+        if not failed or failed.state != "error" or not failed.archive_url or failed.next_id:
+            raise HTTPException(400, "No pending Printables download.")
+        for old, (_, expiry) in list(tickets.items()):
+            if expiry <= time.monotonic() or old not in imp.jobs:
+                tickets.pop(old, None)
+        secret = secrets.token_hex(24)
+        tickets[job_id] = (secret, time.monotonic() + 600)
+        failed.helper_status = "waiting"
+        return {"ticket": job_id + "." + secret}
+
+    @app.get("/api/import-helper")
+    @app.post("/api/import-helper")
+    async def helper(request: Request):
+        if not is_private(client_ip(peer(request), request.headers)):
+            raise HTTPException(403, "Import helper is available on the home network only.")
+        key = request.headers.get("X-Pantry-Import", "")
+        if not re.fullmatch(r"[a-f0-9]{12}\.[a-f0-9]{48}", key):
+            raise HTTPException(403, "Invalid import ticket.")
+        job_id, secret = key.split(".")
+        failed = imp.jobs.get(job_id)
+        expected, expiry = tickets.get(job_id, ("", 0))
+        if (not failed or failed.next_id or time.monotonic() >= expiry
+                or not secrets.compare_digest(expected, secret)):
+            raise HTTPException(403, "Expired import ticket.")
+        if request.method == "GET":
+            if failed.helper_status != "waiting":
+                raise HTTPException(409, "Already opened.")
+            failed.helper_status = "browser"
+            return {"url": failed.archive_url}
+        if failed.helper_status != "browser":
+            raise HTTPException(409, "No open browser session.")
+        if request.headers.get("X-Pantry-Result") == "failed":
+            tickets.pop(job_id, None)
+            failed.helper_status = "failed"
+        else:
+            failed.helper_status = "uploading"
+            try:
+                await import_archive(job_id, request, ticket=secret)
+            except BaseException:
+                if tickets.get(job_id, (None,))[0] == secret:
+                    failed.helper_status = "failed"
+                raise
+        return {"ok": True}
+
     @app.post("/api/import/{job_id}/archive")
-    async def import_archive(job_id: str, request: Request):
+    async def manual_archive(job_id: str, request: Request):
+        return await import_archive(job_id, request)
+
+    async def import_archive(job_id: str, request: Request, *, ticket=None):
         failed = imp.jobs.get(job_id)
         if not failed or failed.state != "error" or not failed.archive_url:
             raise HTTPException(400, "Start a Printables link import first.")
+        if failed.next_id:
+            raise HTTPException(409, "This import already continued.")
         archive = tempfile.TemporaryFile()
         try:
             async for chunk in request.stream():
@@ -893,7 +952,11 @@ def create_app(
                     raise HTTPException(413, "Choose a ZIP up to 256 MB.")
                 archive.write(chunk)
             archive.seek(0)
+            if failed.next_id or (ticket and tickets.get(job_id, (None,))[0] != ticket):
+                raise HTTPException(409, "Another import has taken over.")
             job = imp.start(failed.url, *failed.retry_settings, archive=archive)
+            failed.next_id = job.id
+            tickets.pop(job_id, None)
         except BaseException:
             archive.close()
             raise

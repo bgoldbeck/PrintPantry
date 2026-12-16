@@ -1676,7 +1676,8 @@ function openImport(prefill = "", resume = null) {
   const dlg = document.createElement("dialog");
   dlg.className = "import-dialog";
   document.body.appendChild(dlg);
-  let plan = null, timer = null;
+  let plan = null, timer = null, autoHelper = false;
+  const windowsHelper = /Windows/.test(navigator.userAgent) && location.host === "192.168.1.140:8484";
   dlg.addEventListener("close", () => { clearTimeout(timer); dlg.remove(); });
 
   function step1(err = "") {
@@ -1842,6 +1843,10 @@ function openImport(prefill = "", resume = null) {
         value="${esc(plan.site_categories[plan.site_categories.length - 1] || "")}">
       <label for="imp-name">Model name <span class="hint">(the folder it goes in)</span></label>
       <input id="imp-name" value="${esc(plan.title)}">
+      ${windowsHelper && plan.site === "Printables" ? `<label class="hint">
+        <input type="checkbox" data-auto-helper checked>
+        If verification is required, use the Windows helper to open Edge and import the ZIP automatically.
+      </label>` : ""}
       <div class="dialog-actions" style="margin-top:16px">
         <button type="button" class="ghost" data-back>Back</button><button type="button" data-go>Import</button></div>`;
     const sel = dlg.querySelector("#imp-cat"), newcat = dlg.querySelector("#imp-newcat");
@@ -1856,6 +1861,7 @@ function openImport(prefill = "", resume = null) {
       btn.disabled = true;
       btn.textContent = "Starting...";
       try {
+        autoHelper = !!dlg.querySelector("[data-auto-helper]")?.checked;
         const job = await api("/api/import", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: plan.url, category, name: dlg.querySelector("#imp-name").value.trim() }),
@@ -1884,14 +1890,18 @@ function openImport(prefill = "", resume = null) {
     const secs = Math.round(((job.finished || Date.now() / 1000) - job.started));
     const doneHtml = () => `<p>Saved to <code>${esc(job.folder)}</code>${job.done_files.length ? ` with ${plural(job.done_files.length, "file")}` : ""}${job.pictures_total ? ` and ${plural(job.pictures_total, "picture")}` : ""}${job.skipped.length ? ` (${plural(job.skipped.length, "file")} already there)` : ""} in ${secs}s.</p>
       ${job.note ? `<div class="notice">${esc(job.note)}</div>` : ""}`;
-    dlg.innerHTML = `<h2>${job.state === "done" ? "Imported" : job.state === "error" ? "Import failed" : "Importing..."}</h2>
+    dlg.innerHTML = `<h2>${job.state === "done" ? "Imported" : job.archive_url ? "Finish Printables import" : job.state === "error" ? "Import failed" : "Importing..."}</h2>
       <p><strong>${esc(job.title || plan?.title || "")}</strong></p>
       ${job.state === "running" ? `<div class="progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
         <p class="muted progress-text"><span>${esc(job.step)}</span><span>${bytes ? `${bytes} · ` : ""}${pct}% · ${secs}s</span></p>
-        <p class="muted">You can close this; the import keeps going and the Import button shows its progress.</p>` : ""}
+        <p class="muted">${autoHelper ? "Keep this dialog open so Edge can handle a verification request." : "The import continues if you close this dialog."}</p>` : ""}
       ${job.state === "error" ? `<div class="notice error">${esc(job.error)}</div>` : ""}
+      ${job.archive_url && windowsHelper ? `<div class="notice">
+        <p role="status" data-helper-status>Use the installed Print Pantry helper on this PC.</p>
+        <button type="button" data-helper>Open helper</button>
+      </div>` : ""}
       ${job.archive_url ? `<div class="notice">
-        <p><a href="${esc(job.archive_url)}" target="_blank" rel="noopener noreferrer">Open Printables files ↗</a>
+        <p>${windowsHelper ? "Manual option · " : ""}<a href="${esc(job.archive_url)}" target="_blank" rel="noopener noreferrer">Open Printables files ↗</a>
         and select <strong>All model files</strong>. Return here with the downloaded ZIP.</p>
         <label>Import ZIP (up to 256 MB) <input type="file" accept=".zip,application/zip" data-archive></label>
         <div role="status" data-archive-status></div></div>` : ""}
@@ -1900,6 +1910,69 @@ function openImport(prefill = "", resume = null) {
         <button type="button" class="ghost" data-close>${job.state === "running" ? "Hide" : "Close"}</button>
         ${job.state === "done" ? `<button type="button" data-another class="ghost">Import another</button><button type="button" data-open-model>Open model</button>` : ""}</div>`;
     dlg.querySelector("[data-close]").onclick = () => dlg.close();
+    const helper = dlg.querySelector("[data-helper]");
+    if (helper) {
+      let pendingLink;
+      const message = dlg.querySelector("[data-helper-status]");
+      let attempt = 0;
+      async function follow(id, stopAt, current) {
+        if (!helper.isConnected || current !== attempt) return;
+        try {
+          const parent = await api("/api/import/" + id);
+          if (!helper.isConnected || current !== attempt) return;
+          if (parent.next_id) {
+            const next = await api("/api/import/" + parent.next_id);
+            if (helper.isConnected && current === attempt) {
+              watchImports();
+              progress(next);
+            }
+            return;
+          }
+          if (parent.helper_status === "failed" || Date.now() > stopAt) {
+            pendingLink = null;
+            message.textContent = "The helper did not finish. Try again or use the ZIP option below.";
+            helper.disabled = false;
+            return;
+          }
+          if (parent.helper_status === "browser") {
+            message.textContent = "Waiting for Printables in Edge. Complete any verification there. If needed, select All model files.";
+            helper.disabled = true;
+          } else if (parent.helper_status === "uploading") {
+            message.textContent = "Uploading the model ZIP…";
+            helper.disabled = true;
+          }
+        } catch (err) {
+          pendingLink = null;
+          message.textContent = err.message;
+          helper.disabled = false;
+          return;
+        }
+        timer = setTimeout(() => follow(id, stopAt, current), 1500);
+      }
+      async function launch() {
+        clearTimeout(timer);
+        const current = ++attempt;
+        pendingLink = null;
+        helper.disabled = true;
+        try {
+          const { ticket } = await api(`/api/import/${job.id}/helper`, { method: "POST" });
+          if (!helper.isConnected) return;
+          message.textContent = "Allow the browser to open the Print Pantry helper. If nothing opens, use the button below.";
+          helper.disabled = false;
+          const link = document.createElement("a");
+          link.href = "pantryimport://open/" + ticket;
+          pendingLink = link;
+          link.click();
+          follow(job.id, Date.now() + 600000, current);
+        } catch (err) {
+          message.textContent = err.message;
+          helper.disabled = false;
+        }
+      }
+      helper.onclick = () => pendingLink ? pendingLink.click() : launch();
+      if (autoHelper && !job.helper_status) launch();
+      autoHelper = false;
+    }
     const archive = dlg.querySelector("[data-archive]");
     if (archive) archive.onchange = async () => {
       const file = archive.files[0];

@@ -575,6 +575,8 @@ class Job:
     finished: float = 0
     archive_url: str = ""
     retry_settings: tuple = ()
+    helper_status: str = ""
+    next_id: str = ""
 
     def progress(self) -> float:
         """0..1 overall: info 5%, files 5-75%, pictures 75-95%, saving 95-100%."""

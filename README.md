@@ -140,6 +140,27 @@ slicer's link handler:
 The first click in each browser asks whether to open the app; tick "Always
 allow".
 
+## Printables downloads on Windows
+
+On the home network, use Print Pantry at `http://192.168.1.140:8484`.
+To install the optional helper for the current Windows account, run
+`./scripts/install-printables.ps1` in PowerShell with Edge and uv installed.
+Use `-Remove` to unregister the link handler.
+
+Paste a Printables model link, choose the category and press Import. Leave
+the dialog open. If Printables asks for verification, allow the browser
+to open the helper. A temporary Edge window opens the model's Files page
+and selects All model files. Complete any verification in that window.
+If a prompt covered the download button you can select it yourself.
+The helper returns the ZIP to the waiting job and closes the temporary
+window. The regular ZIP upload remains available. Clear the checkbox
+before importing to skip the helper.
+
+The `pantryimport://` link contains only a single-job ticket valid for
+ten minutes. The helper only talks to the configured home server and opens
+the official Printables Files page. It uses no saved browser profile or
+Print Pantry password. Uploads are limited to 256 MB.
+
 ## Configuration
 
 | Variable | Default | Meaning |

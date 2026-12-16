@@ -108,7 +108,7 @@ def client(tmp_path, library, http):  # noqa: F811
     store = Store(tmp_path / "imp.db")
     imp = Importer(library, store, lambda: None, lambda *a: None, lambda r: r, http=http)
     app = create_app(settings, background_scan=False, importer=imp)
-    with TestClient(app) as c:
+    with TestClient(app, client=("192.168.1.8", 56001)) as c:
         c.imp = imp
         yield c
 
@@ -291,6 +291,47 @@ def test_printables_browser_zip(client, library):  # noqa: F811
         assert not (folder.parent / "ignored.txt").exists()
         assert json.loads((folder / "pantry-source.json").read_text("utf8"))["author"] == "CreativeTools"
         assert client.post(f"/api/import/{good.id}/archive", content=b"").status_code == 400
+
+
+def test_printables_helper(client, library):  # noqa: F811
+    import io
+    import time
+    import zipfile
+
+    from app.importer import Job
+
+    job = Job(id="1" * 12, url="https://www.printables.com/model/3161-3d-benchy", state="error")
+    client.imp.jobs[job.id] = job
+    start = f"/api/import/{job.id}/helper"
+    bridge = "/api/import-helper"
+    assert client.post(start).status_code == 400
+    job.archive_url = job.url + "/files"
+    job.retry_settings = ("Toys", "Boat", [])
+    assert client.get(bridge).status_code == 403
+    ticket = client.post(start).json()["ticket"]
+    headers = {"X-Pantry-Import": ticket}
+    assert ticket not in client.get("/api/import").text
+    assert client.get(bridge, headers=headers).json() == {"url": job.archive_url}
+    assert client.post(bridge, headers={**headers, "X-Pantry-Result": "failed"}).status_code == 200
+    assert client.get(bridge, headers=headers).status_code == 403
+    headers["X-Pantry-Import"] = client.post(start).json()["ticket"]
+    assert client.post(bridge, headers=headers, content=b"").status_code == 409
+    assert client.get(bridge, headers=headers).status_code == 200
+    assert client.get(bridge, headers=headers).status_code == 409
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("3dbenchy.stl", b"solid abc")
+        z.writestr("benchy.3mf", b"3mf!")
+    assert client.post(bridge, headers=headers, content=buf.getvalue()).status_code == 200
+    assert client.post(bridge, headers=headers, content=buf.getvalue()).status_code == 403
+    assert client.post(start).status_code == 400
+    assert client.post(f"/api/import/{job.id}/archive", content=b"").status_code == 409
+    child = client.imp.jobs[job.next_id]
+    for _ in range(200):
+        if child.finished:
+            break
+        time.sleep(0.01)
+    assert child.state == "done" and child.folder == "Toys/Boat"
 
 
 def test_job_progress_math():
