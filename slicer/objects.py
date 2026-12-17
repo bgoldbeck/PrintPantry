@@ -406,21 +406,94 @@ def stl_items(paths: list[Path], start: int = 0) -> list[Item]:
     return items
 
 
+SAMPLE_COLUMNS = 7  # sample grid across a piece's box (columns per side) for the clash test
+SAMPLE_LAYERS = 5
+CLASH_SHARE = 0.15  # this share of a piece inside another = separate pieces stacked in one spot
+
+
+def _crossings(tris: array, x: float, y: float) -> list[float]:
+    """Heights where a vertical line at (x, y) passes through the mesh, sorted."""
+    out = []
+    for t in range(0, len(tris), 9):
+        ax, ay, bx, by, cx, cy = tris[t], tris[t + 1], tris[t + 3], tris[t + 4], tris[t + 6], tris[t + 7]
+        if (x < ax and x < bx and x < cx) or (x > ax and x > bx and x > cx) \
+                or (y < ay and y < by and y < cy) or (y > ay and y > by and y > cy):
+            continue
+        d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        if abs(d) < 1e-12:
+            continue
+        u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d
+        v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d
+        if u < 0 or v < 0 or u + v > 1:
+            continue
+        out.append(u * tris[t + 2] + v * tris[t + 5] + (1 - u - v) * tris[t + 8])
+    out.sort()
+    return out
+
+
+def _inside(cross: list[float], z: float) -> bool:
+    return sum(1 for c in cross if c > z) % 2 == 1
+
+
+def clash_share(a: array, b: array) -> float:
+    """Share of piece ``a``'s solid that is also inside ``b`` (sampled on a grid).
+    Pieces of one model only touch (a share near 0); separate pieces that were
+    each centred on the same spot sit inside one another."""
+    (lo, hi), (blo, bhi) = bbox(a), bbox(b)
+    n, layers = SAMPLE_COLUMNS, SAMPLE_LAYERS
+    total = shared = 0
+    for i in range(n):
+        for j in range(n):
+            # Off-centre fractions so samples miss edges and vertices.
+            x = lo[0] + (hi[0] - lo[0]) * (i + 0.5137) / n
+            y = lo[1] + (hi[1] - lo[1]) * (j + 0.4871) / n
+            ca = _crossings(a, x, y)
+            if not ca:
+                continue
+            cb = _crossings(b, x, y) if blo[0] <= x <= bhi[0] and blo[1] <= y <= bhi[1] else []
+            for k in range(layers):
+                z = lo[2] + (hi[2] - lo[2]) * (k + 0.5) / layers
+                if _inside(ca, z):
+                    total += 1
+                    shared += bool(cb) and _inside(cb, z)
+    return shared / total if total else 0.0
+
+
+_CLASH_CACHE: dict[tuple, bool] = {}
+
+
+def _clash(pa: Path, a: array, pb: Path, b: array) -> bool:
+    key = tuple((str(p), p.stat().st_mtime_ns) for p in (pa, pb))
+    hit = _CLASH_CACHE.get(key)
+    if hit is None:
+        hit = max(clash_share(a, b), clash_share(b, a)) >= CLASH_SHARE
+        if len(_CLASH_CACHE) > 64:
+            _CLASH_CACHE.clear()
+        _CLASH_CACHE[key] = hit
+    return hit
+
+
 def overlapping(paths: list[Path]) -> bool:
-    """True when the STLs' boxes overlap, i.e. they look like the colours of
-    one model that fit together, rather than separate pieces."""
-    boxes = []
+    """True when the STLs look like the colours of one model that fit
+    together (their boxes overlap or touch), rather than separate pieces.
+    Pieces that sit inside one another (e.g. a lid and a box each saved
+    centred on the same spot) are separate pieces, not one model."""
+    bodies = []
     for p in paths:
         body = array("f")
         for b in stl_bodies(p):
             body.extend(b)
-        boxes.append(bbox(body))
+        bodies.append(body)
+    boxes = [bbox(b) for b in bodies]
+    fits = False
     for i in range(len(boxes)):
         for j in range(i + 1, len(boxes)):
             (alo, ahi), (blo, bhi) = boxes[i], boxes[j]
             if all(alo[k] <= bhi[k] + 0.01 and blo[k] <= ahi[k] + 0.01 for k in range(3)):  # touching counts
-                return True
-    return False
+                if _clash(paths[i], bodies[i], paths[j], bodies[j]):
+                    return False
+                fits = True
+    return fits
 
 
 def _mesh_xml(obj_id: int, name: str, tris: array, shift=(0.0, 0.0, 0.0)) -> str:

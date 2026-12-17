@@ -153,7 +153,8 @@ def test_ascii_stl(tmp_path):
 def test_stls_to_3mf_keeps_positions_and_filaments(tmp_path):
     a = write_stl(tmp_path / "base.stl", cube(s=20))
     b = write_stl(tmp_path / "letters.stl", cube(x=5, y=5, z=20, s=2) + cube(x=12, y=5, z=20, s=2))
-    assert O.overlapping([a, write_stl(tmp_path / "in.stl", cube(x=5, y=5, z=5, s=2))])
+    # A piece inside another: separate pieces saved on the same spot, not one model.
+    assert not O.overlapping([a, write_stl(tmp_path / "in.stl", cube(x=5, y=5, z=5, s=2))])
     assert O.overlapping([a, b])  # letters sit on the base
     assert not O.overlapping([a, write_stl(tmp_path / "far.stl", cube(x=50))])
     out = tmp_path / "out.3mf"
@@ -167,6 +168,18 @@ def test_stls_to_3mf_keeps_positions_and_filaments(tmp_path):
     O.stls_to_3mf([a, b], {"f0": 1, "f1b0": 2, "f1b1": 2}, out, keep_positions=False)
     keys = [i.key for i in O.threemf_items(out)]
     assert len({k.split(":")[0] for k in keys}) == 2
+
+
+def test_separate_pieces_centred_on_one_spot_are_not_one_model(tmp_path):
+    # A tall box and a flat lid, each saved centred on the origin (like parts
+    # split off one 3MF's plates): their boxes overlap, but they're two pieces.
+    body = write_stl(tmp_path / "body.stl", cube(x=-20, y=-20, s=40))
+    lid = write_stl(tmp_path / "lid.stl", [[(x, y, z * 0.1) for x, y, z in t] for t in cube(x=-15, y=-15, s=30)])
+    assert not O.overlapping([body, lid])
+    # A stripe set into a slot of its base only touches it: one model.
+    base = write_stl(tmp_path / "base.stl", cube(s=10) + cube(x=10, s=10))
+    stripe = write_stl(tmp_path / "stripe.stl", cube(x=0, y=10, s=10))
+    assert O.overlapping([base, stripe])
 
 
 def test_mesh_blob_layout(tmp_path):
@@ -190,7 +203,7 @@ def lib(monkeypatch, tmp_path):
 
 def test_list_objects_route(lib):
     write_stl(lib / "M" / "a.stl", cube(s=20))
-    write_stl(lib / "M" / "b.stl", cube(x=5, y=5, z=5, s=2))
+    write_stl(lib / "M" / "b.stl", cube(x=5, y=5, z=20, s=2))  # sits on top
     res = service.list_objects({"paths": ["M/a.stl", "M/b.stl"]})
     assert [i["key"] for i in res["items"]] == ["f0", "f1"]
     assert res["overlapping"] is True
