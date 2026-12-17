@@ -1232,7 +1232,7 @@ async function modelPage(id) {
         || mine.find((p) => p.name.replace(/\.3mf$/i, "").toLowerCase() === stem) || mine[0] || main;
     }
     const label = others.length ? (sel.length <= 3 ? `Slice ${sel.map(partName).join(" + ")}` : `Slice ${sel.length} ticked parts`) : `Slice ${partName(main)}`;
-    const tip = others.length ? `Put ${sel.map(partName).join(" + ")} on the plate together, in place, and pick a colour for each`
+    const tip = others.length ? `Put ${sel.map(partName).join(" + ")} on the plate together and pick a colour for each`
       : `Slice ${target.name}`;
     const pid = pickedPrinter();
     return `<span class="slice-group">

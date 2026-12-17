@@ -661,7 +661,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   if (ctx.with) {
     objs.together.clear();
     ctx.with.filter((id) => siblings.some((x) => x.id === id)).forEach((id) => objs.together.add(id));
-    objs.keep = true;
+    // Kept in place only when they fit together (colours of one model);
+    // separate pieces (a lid and its box) get laid out apart, as printed.
   } else if (ctx.alone) objs.together.clear();
   else if (!kit && isStl && !savedPlate?.together?.length) customizePartners(file, siblings).forEach((s) => objs.together.add(s.id));
 
