@@ -706,7 +706,11 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const arranged = isStl || reshaped() || !proj.printer_model;
     const groups = groupsOf();
     viewer?.setScale(objs.scale, scaleGroups());
-    viewer?.layout(arranged || objs.copies > 1 ? groups : null, objs.copies > 1 ? spreadCopies(footprints(groups), objs.copies, bedSize(), copyGap()) : null);
+    // Separate pieces (or copies) spread over the bed as the slice will have
+    // them apart; side by side in a row if they don't fit (the note says so).
+    const apart = objs.copies > 1 || new Set(groups.filter((g) => g !== "off")).size > 1;
+    viewer?.layout(arranged || objs.copies > 1 ? groups : null, arranged && apart ? placesFor(groups) : null);
+    renderPlaceNote(groups, arranged);
     viewer?.setBrim(brimSpec(), groups);
     renderPrime();
     renderScale();
@@ -715,6 +719,54 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   function groupsOf() {
     const keepStls = (objs.keep ?? objs.overlapping) && (isStl ? 1 : 0) + extraList().length > 1;
     return objs.items.map((it) => (isOff(it) ? "off" : keepStls && it.group.startsWith("f") ? "stl" : it.group));
+  }
+  // Where separate pieces go on the bed (centres from the middle), or null when they don't fit.
+  function placesFor(groups) {
+    return spreadCopies(footprints(groups), objs.copies, bedSize(), copyGap());
+  }
+  // Whether separate pieces fit on the bed: a clear error when they don't,
+  // and what Auto-orient did when it worked.
+  function renderPlaceNote(groups, arranged = true) {
+    const box = objBox.querySelector("[data-place-note]");
+    if (!box) return;
+    const rects = footprints(groups);
+    const apart = arranged && (rects.length > 1 || objs.copies > 1);
+    const bed = bedSize();
+    if (apart && bed && !placesFor(groups)) {
+      const area = rects.reduce((a, r) => a + r.w * r.d, 0) * objs.copies;
+      const pieces = rects.length * objs.copies;
+      box.innerHTML = `<div class="notice error">These ${pieces} pieces don't fit on the ${esc(o.printer?.name || "printer")}'s ${bed.map(mm).join(" × ")} mm bed laid out apart${
+        area > bed[0] * bed[1] ? ` (they cover about ${Math.round(area / 100)} cm², the bed is ${Math.round(bed[0] * bed[1] / 100)} cm²)` : ""}. Leave some off and print them on another plate${objs.copies > 1 ? ", or print fewer copies" : ""}.</div>`;
+      return;
+    }
+    box.innerHTML = objs.placeNote ? `<small class="muted">${esc(objs.placeNote)}</small>` : "";
+  }
+  // "Auto-orient": every STL on the plate onto its best flat face (least
+  // overhang, saved as its way up), laid out apart so none overlap.
+  async function autoPlace() {
+    const ids = [...new Set([...(isStl ? [file.id] : []), ...objs.together])];
+    const btn = objBox.querySelector("[data-auto-place]");
+    if (btn) btn.disabled = true;
+    objs.placeNote = "Finding each part's best face...";
+    renderPlaceNote(groupsOf());
+    try {
+      for (const id of ids) {
+        const { matrix } = await api(`/api/slicer/orient?file_id=${encodeURIComponent(id)}`);
+        await api(`/api/files/${encodeURIComponent(id)}/orientation`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ matrix: matrix || IDENTITY3.slice() }),
+        });
+      }
+    } catch (e) {
+      objs.placeNote = "";
+      if (btn) btn.disabled = false;
+      const box = objBox.querySelector("[data-place-note]");
+      if (box) box.innerHTML = `<div class="notice error">Auto-orient failed: ${esc(e.message)}</div>`;
+      return;
+    }
+    objs.keep = false;  // separate parts, laid out apart
+    objs.placeNote = `Auto-oriented: ${ids.length} part${ids.length === 1 ? "" : "s"} flat on their best face, laid out apart.`;
+    if (isStl) fetchOrient();
+    loadObjects();
   }
   // mm a brim adds around each piece (same as layout.brim in the slicer).
   function brimMargin() {
@@ -1011,7 +1063,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const qty = (id, n) => `<input type="number" class="qty" min="1" max="20" value="${n}" data-qty="${esc(id)}" aria-label="How many" title="How many">`;
     const together = siblings.length ? `<details class="together"${objs.together.size || kit ? " open" : ""}><summary>${kit ? `Build set: <b>${esc(kit.name)}</b> · ${stlCount} pieces` : `Also put on the plate${
       objs.together.size ? ` (${objs.together.size})` : ""}`}</summary>${isStl ? `<label class="check main">${esc(file.name)} ${qty(file.id, objs.mainCount)}</label>` : ""}${sibRows(qty)}
-      ${stlCount > 1 ? `<label class="check"><input type="checkbox" data-keep${(objs.keep ?? objs.overlapping) ? " checked" : ""}> Keep their positions (they fit together as one model)</label>` : ""}</details>` : "";
+      ${stlCount > 1 ? `<div class="place-row"><label class="check"><input type="checkbox" data-keep${(objs.keep ?? objs.overlapping) ? " checked" : ""}> Keep their positions (they fit together as one model)</label>
+        <button type="button" class="small" data-auto-place title="Turn every part onto its best flat face (least overhang) and lay them out apart on the bed. Saves that way up for each STL.">Auto-orient</button></div>
+        <div data-place-note></div>` : ""}</details>` : "";
     const many = objs.items.length > 1;
     const painted = objs.items.some((it) => it.painted);
     const box = objBox.querySelector("[data-obj-dynamic]");
@@ -1065,7 +1119,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
         };
       });
       const keep = objBox.querySelector("[data-keep]");
-      if (keep) keep.onchange = () => { objs.keep = keep.checked; paintObjects(); };
+      if (keep) keep.onchange = () => { objs.keep = keep.checked; objs.placeNote = ""; paintObjects(); };
+      const auto = objBox.querySelector("[data-auto-place]");
+      if (auto) auto.onclick = () => autoPlace();
     }
     const dyn = objBox.querySelector("[data-obj-dynamic]");
     dyn.onclick = (e) => {

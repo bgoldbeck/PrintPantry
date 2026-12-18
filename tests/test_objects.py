@@ -182,6 +182,21 @@ def test_separate_pieces_centred_on_one_spot_are_not_one_model(tmp_path):
     assert O.overlapping([base, stripe])
 
 
+def box(x0, y0, z0, x1, y1, z1):
+    """12 triangles of a box from (x0, y0, z0) to (x1, y1, z1)."""
+    return [[(x0 + px / 10 * (x1 - x0), y0 + py / 10 * (y1 - y0), z0 + pz / 10 * (z1 - z0)) for px, py, pz in t]
+            for t in cube()]
+
+
+def test_thin_plates_saved_across_each_other_are_separate_pieces(tmp_path):
+    # Two jig blocks (a 4 mm plate with a tall wedge), each saved at the origin
+    # so their plates cross: only a few percent of each is inside the other,
+    # and the plates are too thin for a coarse height sample to see.
+    a = write_stl(tmp_path / "a.stl", box(-60, -20, 0, 100, 20, 4) + box(-20, -20, 4, 0, 0, 80))
+    b = write_stl(tmp_path / "b.stl", box(-20, -60, 0, 20, 90, 4) + box(0, 30, 4, 20, 50, 80))
+    assert not O.overlapping([a, b])
+
+
 def test_mesh_blob_layout(tmp_path):
     p = write_stl(tmp_path / "two.stl", cube() + cube(x=20))
     blob = O.mesh_blob(O.items_for([p]))

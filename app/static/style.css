@@ -1507,6 +1507,8 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .together .check.main { font-weight: 600; }
 .together input.qty { width: 3.6em; padding: 2px 4px; margin-left: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); }
 .together details.others { margin: 4px 0 0 4px; } .together details.others summary { font-size: .85rem; color: var(--ink-2); cursor: pointer; }
+.together .place-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.together [data-place-note] .notice { margin: 4px 0 0; }
 .slice-dialog .slice-checks { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 6px 0 0; }
 .slice-dialog .slice-checks:has(> div:empty + div:empty) { display: none; }
 .slice-dialog .slice-checks .check { margin: 0; font-weight: 500; }

@@ -406,9 +406,13 @@ def stl_items(paths: list[Path], start: int = 0) -> list[Item]:
     return items
 
 
-SAMPLE_COLUMNS = 7  # sample grid across a piece's box (columns per side) for the clash test
-SAMPLE_LAYERS = 5
-CLASH_SHARE = 0.15  # this share of a piece inside another = separate pieces stacked in one spot
+SAMPLE_COLUMNS = 14  # vertical sample lines across a piece's box (per side) for the clash test
+# This share of a piece's solid inside another = separate pieces saved over
+# one another, not colours of one model (those only touch: a share of 0).
+# Low on purpose: two thin plates crossing each other share only a little
+# (the shelf bracket jig's two end blocks, each saved at the origin: ~5%).
+CLASH_SHARE = 0.02
+TOUCH = 0.05  # mm of overlap along a line still counted as just touching
 
 
 def _crossings(tris: array, x: float, y: float) -> list[float]:
@@ -431,32 +435,33 @@ def _crossings(tris: array, x: float, y: float) -> list[float]:
     return out
 
 
-def _inside(cross: list[float], z: float) -> bool:
-    return sum(1 for c in cross if c > z) % 2 == 1
+def _spans(cross: list[float]) -> list[tuple[float, float]]:
+    """The solid stretches (bottom, top) along a line, from its sorted crossings."""
+    return [(cross[k], cross[k + 1]) for k in range(0, len(cross) - 1, 2)]
 
 
 def clash_share(a: array, b: array) -> float:
-    """Share of piece ``a``'s solid that is also inside ``b`` (sampled on a grid).
+    """Share of piece ``a``'s solid that is also inside ``b``, measured along
+    a grid of vertical lines (exactly in height, so thin plates count too).
     Pieces of one model only touch (a share near 0); separate pieces that were
-    each centred on the same spot sit inside one another."""
+    each saved around the same spot sit inside one another."""
     (lo, hi), (blo, bhi) = bbox(a), bbox(b)
-    n, layers = SAMPLE_COLUMNS, SAMPLE_LAYERS
-    total = shared = 0
+    n = SAMPLE_COLUMNS
+    total = shared = 0.0
     for i in range(n):
         for j in range(n):
             # Off-centre fractions so samples miss edges and vertices.
             x = lo[0] + (hi[0] - lo[0]) * (i + 0.5137) / n
             y = lo[1] + (hi[1] - lo[1]) * (j + 0.4871) / n
-            ca = _crossings(a, x, y)
-            if not ca:
+            sa = _spans(_crossings(a, x, y))
+            if not sa:
                 continue
-            cb = _crossings(b, x, y) if blo[0] <= x <= bhi[0] and blo[1] <= y <= bhi[1] else []
-            for k in range(layers):
-                z = lo[2] + (hi[2] - lo[2]) * (k + 0.5) / layers
-                if _inside(ca, z):
-                    total += 1
-                    shared += bool(cb) and _inside(cb, z)
-    return shared / total if total else 0.0
+            sb = _spans(_crossings(b, x, y)) if blo[0] <= x <= bhi[0] and blo[1] <= y <= bhi[1] else []
+            for lo_a, hi_a in sa:
+                total += hi_a - lo_a
+                for lo_b, hi_b in sb:
+                    shared += max(0.0, min(hi_a, hi_b) - max(lo_a, lo_b) - TOUCH)
+    return shared / total if total > 0 else 0.0
 
 
 _CLASH_CACHE: dict[tuple, bool] = {}

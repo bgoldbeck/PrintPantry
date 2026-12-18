@@ -935,7 +935,10 @@ def run_job(job: Job) -> None:
             stl_paths = oriented(stl_paths, job.orient, job.auto_orient)
         # Copies are spread over the whole bed here (the slicer's arrange packs
         # them in the middle); by object, with the toolhead's clearance between.
-        bed = copies_bed(job, work) if job.copies > 1 else None
+        # Separate STLs (not kept where they were saved) are spread the same
+        # way, as the slice dialog's preview shows them, so none overlap.
+        apart = bool(job.extra_paths) and not job.keep_positions
+        bed = copies_bed(job, work) if job.copies > 1 or apart else None
         placed = False
         if rebuild:
             try:
@@ -1000,7 +1003,7 @@ def run_job(job: Job) -> None:
             OR.write_stl(O.scaled(O.read_stl(stl_paths[0]), job.scale), inp)
         else:
             shutil.copyfile(stl_paths[0], inp)
-        if bed and not placed:
+        if bed and not placed and job.copies > 1:
             if job.by_object:
                 raise RuntimeError(f"{job.copies} copies don't fit on the bed one at a time: printing each copy whole "
                                    f"needs {bed['gap']:g} mm around it for the toolhead. Try fewer copies, or print by layer.")
