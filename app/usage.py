@@ -186,7 +186,7 @@ def usage_report(history, spools, months: int = 6, tz_offset_min: int = 0, now: 
             "prints": r["prints"],
             "spools": r["spools"],
             "left_g": round(r["left_g"]),
-            "lasts_months": round(r["left_g"] / per_month, 1) if per_month >= 1 else None,
+            "lasts_months": round(r["left_g"] / per_month, 1) if per_month >= 1 and r["left_g"] > 0 else None,
             "status": status,
         })
     out = [r for r in out if r["total"] or r["spools"]]
