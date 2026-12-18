@@ -729,10 +729,17 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   function renderPlaceNote(groups, arranged = true) {
     const box = objBox.querySelector("[data-place-note]");
     if (!box) return;
-    const rects = footprints(groups);
+    // Each STL as many times as asked for (the list and preview show it once).
+    const ids = [...new Set([...(isStl ? [file.id] : []), ...objs.together])];
+    const qty = (g) => {
+      const m = /^f(\d+)$/.exec(g);
+      const id = m && isStl ? ids[Number(m[1])] : null;
+      return !id ? 1 : id === file.id ? objs.mainCount : objs.counts[id] || 1;
+    };
+    const rects = footprints(groups).flatMap((r) => Array(qty(r.g)).fill(0).map((_, k) => ({ ...r, g: `${r.g}.${k}` })));
     const apart = arranged && (rects.length > 1 || objs.copies > 1);
     const bed = bedSize();
-    if (apart && bed && !placesFor(groups)) {
+    if (apart && bed && !spreadCopies(rects, objs.copies, bed, copyGap())) {
       const area = rects.reduce((a, r) => a + r.w * r.d, 0) * objs.copies;
       const pieces = rects.length * objs.copies;
       box.innerHTML = `<div class="notice error">These ${pieces} pieces don't fit on the ${esc(o.printer?.name || "printer")}'s ${bed.map(mm).join(" × ")} mm bed laid out apart${
