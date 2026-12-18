@@ -797,6 +797,10 @@ class BambuPrinter(Printer):
 
     def _track_job(self, r: dict, st: Status) -> None:
         gstate = str(r.get("gcode_state") or "IDLE").upper()
+        cur = self._jobs[-1] if self._jobs else None
+        pct = _num(r.get("mc_percent"))
+        if cur and cur.get("status") == "in_progress" and pct is not None and gstate in ("RUNNING", "PAUSE"):
+            cur["progress"] = max(0.0, min(1.0, pct / 100))  # how far it got, for cancelled jobs
         if gstate == self._last_gstate:
             return
         self._last_gstate = gstate

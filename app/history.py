@@ -402,6 +402,44 @@ class History:
                     return None, m.id
         return None, None
 
+    def library_filament(self, file_id: str | None) -> list[dict]:
+        """Filament of a sliced library file, for a job the printer started by
+        itself. Which tray printed it isn't known, so toolhead is None; the
+        spool code matches it to a loaded spool by material and colour."""
+        lib = self.library()
+        f = lib.files.get(file_id) if lib and file_id else None
+        if not f or f.kind not in ("gcode", "sliced3mf"):
+            return []
+        return [{**fl, "toolhead": None} for fl in file_filament(f, None) if fl.get("grams")]
+
+    def fill_filament(self) -> int:
+        """Older jobs with no filament but a library file: fill it in."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, file_id FROM prints WHERE filament = '[]' AND file_id IS NOT NULL"
+            ).fetchall()
+        n = 0
+        for r in rows:
+            fil = self.library_filament(r["file_id"])
+            if fil:
+                with self._lock:
+                    self._db.execute("UPDATE prints SET filament = ? WHERE id = ?", (json.dumps(fil), r["id"]))
+                n += 1
+        if n:
+            with self._lock:
+                self._db.commit()
+        return n
+
+    def finished(self, since: float = 0) -> list[dict]:
+        """Every ended job that started at or after ``since``, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM prints WHERE status != 'printing' AND COALESCE(started, created) >= ?"
+                " ORDER BY COALESCE(started, created)",
+                (since,),
+            ).fetchall()
+        return [self._row(r) for r in rows]
+
     def rematch(self) -> int:
         """Give printer jobs that had no model a second chance after a rescan."""
         with self._lock:
@@ -467,11 +505,15 @@ class History:
         filament = job_filament(meta, tool_map)
         if not filament and old:
             filament = json.loads(old["filament"] or "[]")
+        if not filament:  # the printer sends no amounts (P1S): take them from the library's copy
+            filament = self.library_filament(old["file_id"] if old else self.match_file(name)[0])
         used, total = _num(job.get("filament_used")), _num(meta.get("filament_total"))
         if status == "success":
             progress = 1.0
         elif used is not None and total:
             progress = max(0.0, min(1.0, used / total))
+        elif _num(job.get("progress")) is not None:  # Bambu: last percentage it showed
+            progress = max(0.0, min(1.0, _num(job.get("progress"))))
         else:
             progress = None
         ended = _num(job.get("end_time"))
@@ -579,6 +621,7 @@ class History:
                         self.store.set(key, True)
                     log.info("history: imported %d past jobs from %s", len(jobs), pid)
             self.rematch()
+            self.fill_filament()
             self._notify_pending()
         return seen
 

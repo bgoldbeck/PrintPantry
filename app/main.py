@@ -46,6 +46,7 @@ from .scanner import UNCATEGORIZED, Scanner, make_id
 from .sections import Sections
 from .spools import Spools
 from .spools import make_router as spools_router
+from .usage import make_router as usage_router
 from .slicing import SlicerClient, client_from_env
 from .slicing import make_router as slicer_router
 from .store import Store
@@ -1075,6 +1076,7 @@ def create_app(
     printers_base.STATUS_HOOKS[:] = [spools.sync_printer]
     app.include_router(spools_router(spools))
     history.on_finish(lambda rec: spools.on_print_finished(rec, history))
+    app.include_router(usage_router(history, spools))
 
     # ------------------------------------------------------------ slicing and calibration
     slicer = slicer or client_from_env()

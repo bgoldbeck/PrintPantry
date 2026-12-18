@@ -1765,3 +1765,26 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
 .heater-row label { display: grid; gap: 4px; font-size: .87rem; }
 .heater-row input { width: 92px; padding: 6px; }
 .p1-tools [data-result] { color: var(--accent); font-size: .9rem; }
+
+/* Filament use (#/usage) */
+.use-range { display: flex; gap: 6px; margin-left: auto; }
+.use-alert { border-style: solid; border-color: #d9a35a; }
+.use-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px; margin-bottom: 10px; }
+.use-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.use-table th, .use-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.use-table thead th { font-weight: 600; color: var(--ink-2); font-size: .8rem; }
+.use-table thead small { font-weight: 400; }
+.use-table tbody th { font-weight: 400; }
+.use-table tfoot th, .use-table tfoot td { border-bottom: 0; font-weight: 600; }
+.use-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.use-table td.num[style] { background: color-mix(in srgb, var(--accent) var(--a), transparent); }
+.use-table .zero { color: var(--line); }
+.use-table .strong { font-weight: 600; }
+.use-table small { color: var(--ink-2); }
+.use-name { display: inline-flex; align-items: center; gap: 8px; }
+.use-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--c); border: 1px solid var(--line); flex: none; }
+.use-chip { font-size: .75rem; padding: 2px 8px; border-radius: 10px; background: var(--surface-2); color: var(--ink-2); }
+.use-chip.ok { background: color-mix(in srgb, #3c9a4a 18%, transparent); color: inherit; }
+.use-chip.last { background: color-mix(in srgb, #d9a35a 16%, transparent); color: inherit; }
+.use-chip.warn { background: color-mix(in srgb, #d9a35a 35%, transparent); color: inherit; font-weight: 600; }
+.use-chip.bad { background: color-mix(in srgb, #c0392b 30%, transparent); color: inherit; font-weight: 600; }

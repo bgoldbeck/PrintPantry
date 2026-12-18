@@ -6,6 +6,7 @@
 //   #/printers         live printer status and cameras
 //   #/history          every print, on every printer
 //   #/spools           spool inventory and cost settings
+//   #/usage            filament used per colour per month
 //   #/settings         remembered temperatures per filament and plate
 import { createViewer, renderThumbnail, renderMeshThumbnail, renderToolpathThumbnail, mulM, turnM, downM, isIdentity, IDENTITY3 } from "./viewer.js";
 import { canPrintOn, loadPrinters, openPrintDialog, printerById, printersPage, startPrinterDock, startPrinterStrip, stateBadge } from "./printers.js";
@@ -19,6 +20,7 @@ import { guidePanel } from "./guide.js";
 import { wikiPage } from "./wiki.js";
 import { costHtml, loadPricing, spoolsPage } from "./spools.js";
 import { settingsPage } from "./temps.js";
+import { usagePage } from "./usage.js";
 import { matchesPartQuery, sectionedGroups, stlStem, stlSubdir, UNSORTED } from "./parts.js";
 
 const view = document.getElementById("view");
@@ -2050,6 +2052,7 @@ async function route() {
   if (kind === "printers") document.getElementById("nav-printers")?.classList.add("active");
   else if (kind === "history") document.getElementById("nav-history")?.classList.add("active");
   else if (kind === "spools") document.getElementById("nav-spools")?.classList.add("active");
+  else if (kind === "usage") document.getElementById("nav-usage")?.classList.add("active");
   else if (kind === "wiki") document.getElementById("nav-wiki")?.classList.add("active");
   else if (kind === "settings") document.getElementById("nav-settings")?.classList.add("active");
   else if (!kind || kind === "c" || kind === "m") document.getElementById("nav-library")?.classList.add("active");
@@ -2065,6 +2068,7 @@ async function route() {
       cleanup = await historyPage(view, await historyCtx(models));
     }
     else if (kind === "spools") await spoolsPage(view, await loadPrinters());
+    else if (kind === "usage") await usagePage(view);
     else if (kind === "wiki") await wikiPage(view, arg, api, esc);
     else if (kind === "settings") await settingsPage(view, (await loadSlicer()).printers || []);
     else await homePage();

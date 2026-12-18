@@ -85,6 +85,7 @@ BASE_TYPES = ("PETG", "PLA", "ABS", "ASA", "TPU", "PVA", "HIPS", "PET", "PA", "P
 PUSH_GRACE = 90.0  # seconds a pushed toolhead may change its report without shelving the spool
 SWAP_CONFIRM = 20.0  # a toolhead must report a different spool this long before ours goes back on the shelf
 SWAP_COLOR = 45.0  # colour distance that counts as a different spool (small drift doesn't)
+MATCH_COLOR = 80.0  # a job with no tray info is put on the loaded spool of the same material this close in colour
 BUSY = ("printing", "starting")
 
 
@@ -610,13 +611,13 @@ class Spools:
         """Print history calls this once per ended job (see app.history)."""
         # Success = the whole file. Cancelled/failed = as far as it got; when
         # that isn't known, charge it all (better to warn about a spool early).
-        progress = rec.get("progress")
-        if rec.get("status") == "success" or progress is None:
-            frac = 1.0
-        else:
-            frac = max(0.0, min(1.0, float(progress)))
+        frac = used_fraction(rec)
+        printer_id = rec.get("printer", "")
+
         def head(f):
             t = f.get("toolhead")
+            if t is None and "toolhead" in f:  # printer didn't say which tray: find the spool by look
+                return self.head_for(printer_id, f.get("type", ""), f.get("color", ""))
             return int(t if t is not None else (f.get("slot") or 0))
 
         usage = [
@@ -634,6 +635,22 @@ class Spools:
                 fil.append({**src.get(b["toolhead"], {}), **b})
             history.set_usage(rec["id"], grams=res["grams"], cost=res["cost"], filament=fil)
         return res
+
+    def head_for(self, printer_id: str, material: str, color: str) -> int:
+        """Toolhead of the loaded spool that looks like this filament
+        (same material, nearest colour), or -1 when none is close."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT toolhead, material, color FROM spools WHERE printer = ? AND archived = 0", (printer_id,)
+            ).fetchall()
+        best, best_d = -1, MATCH_COLOR
+        for r in rows:
+            if material and not same_material(material, r["material"]):
+                continue
+            d = color_distance(color, r["color"])
+            if d is not None and d <= best_d:
+                best, best_d = int(r["toolhead"]), d
+        return best
 
     # ------------------------------------------------------------ print dialog
     def check_tools(self, printer_id: str, rows: list[dict]) -> list[str]:
@@ -658,6 +675,19 @@ class Spools:
                     f"but this print needs {n:.0f} g"
                 )
         return warnings
+
+
+def used_fraction(rec: dict) -> float:
+    """How much of a finished job's filament was used. Success = all of it;
+    cancelled/failed = as far as it got. When that isn't known, all of it if
+    it printed for a while (better to warn about a spool early), none if it
+    never printed at all."""
+    if rec.get("status") == "success":
+        return 1.0
+    progress = rec.get("progress")
+    if progress is not None:
+        return max(0.0, min(1.0, float(progress)))
+    return 1.0 if (rec.get("duration") or 0) > 60 else 0.0
 
 
 def _norm_color(c: str) -> str:
