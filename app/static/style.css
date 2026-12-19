@@ -549,6 +549,14 @@ button .muted, .button .muted { color: inherit; opacity: .78; font-size: .85em; 
 .headpick small { color: var(--ink-2); font-size: .75rem; }
 .headpick[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 .headpick.empty { opacity: .55; }
+/* Print dialog: all toolhead cards and the "File needs" label stay on one line. */
+.toolmap td:first-child { white-space: nowrap; }
+.toolmap .headpicks { flex-wrap: nowrap; gap: 4px; }
+.toolmap .headpick { padding: 4px 7px; gap: 6px; border-radius: 10px; flex: none; white-space: nowrap; }
+.toolmap .headpick i { width: 14px; height: 14px; }
+.toolmap .headpick span { font-size: .8rem; }
+.toolmap .headpick small { font-size: .7rem; }
+@media (max-width: 760px) { .toolmap .headpicks { flex-wrap: wrap; } }
 
 /* ---------------------------------------------------------------- print history */
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
