@@ -347,6 +347,25 @@ def copy_for_slicing(src: Path, dst: Path, process: dict | None = None,
     dst.write_bytes(src.read_bytes())
 
 
+def set_settings(path: Path, values: dict) -> bool:
+    """Set project settings (see apply_overrides) in a 3MF in place."""
+    with zipfile.ZipFile(path) as zin:
+        if SETTINGS not in zin.namelist():
+            return False
+        try:
+            settings = json.loads(zin.read(SETTINGS))
+        except ValueError:
+            return False
+        items = [(i, zin.read(i)) for i in zin.infolist()]
+    apply_overrides(settings, values)
+    tmp = path.with_name(path.name + ".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item, data in items:
+            zout.writestr(item, json.dumps(settings, indent=4).encode() if item.filename == SETTINGS else data)
+    tmp.replace(path)
+    return True
+
+
 def drop_keys(path: Path, keys: list[str]) -> list[str]:
     """Remove settings from a 3MF's project settings, in place. Returns those removed."""
     with zipfile.ZipFile(path) as zin:

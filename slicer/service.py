@@ -991,6 +991,8 @@ def run_job(job: Job) -> None:
                                      job.colours or None,
                                      job.overrides if job.mode == "project" else None,
                                      temps if any(temps) else None)
+            if other_bed(info, printer):
+                place_tower_for_bed(job, work, inp)
             if job.scale:
                 # Each object scaled where it stands (settings, modifiers and
                 # painted colours stay as the project has them).
@@ -1246,6 +1248,24 @@ CLI_PLATE_EMPTY = -50  # "One of the plate is empty or has no object fully insid
 def invalid_keys(stderr: str) -> list[str]:
     """Settings the CLI rejected ("key: value not in range [...]")."""
     return re.findall(r"^(\w+): .* not in range", stderr, re.M)
+
+
+def place_tower_for_bed(job: Job, work: Path, inp: Path) -> None:
+    """A project laid out for another printer keeps that bed's prime tower
+    spot, which on a smaller bed lands on the re-arranged objects (-101,
+    G-code conflicts). Put the tower in this bed's back-left corner, where
+    the slicer's arrange leaves room for it."""
+    machine_file, proc_file = work / "machine.json", work / "process.json"
+    if not machine_file.exists():
+        return
+    x0, y0, x1, y1 = L.bed_of(json.loads(machine_file.read_text()))
+    spot = {"wipe_tower_x": [f"{x0 + 10:g}"], "wipe_tower_y": [f"{max(y0 + 10, y1 - 90):g}"]}
+    project.set_settings(inp, spot)
+    if proc_file.exists():
+        proc = json.loads(proc_file.read_text())
+        project.apply_overrides(proc, spot)
+        proc_file.write_text(json.dumps(proc, indent=4))
+    job.log += f"prime tower placed at x={spot['wipe_tower_x'][0]}, y={spot['wipe_tower_y'][0]} for this bed\n"
 
 
 def other_bed(info, printer: Printer) -> bool:
