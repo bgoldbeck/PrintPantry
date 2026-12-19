@@ -136,14 +136,21 @@ function addLegend(viewer, types, scheme, refresh) {
   const filament = types.reduce((s, t) => s + t.filament, 0);
   const time = (s) => Math.round(s) < 60 ? Math.round(s) + "s" : Math.floor(Math.round(s) / 60) + "m " + Math.round(s) % 60 + "s";
   const length = (mm) => mm ? (mm / 1000).toFixed(2) + " m" : "—";
+  // Grams from 1.75 mm filament length at 1.24 g/cm³ (PLA; PETG is about 2% more).
+  const grams = (mm) => {
+    if (!mm) return "—";
+    const g = mm * Math.PI * 0.875 ** 2 * 1.24 / 1000;
+    return (g < 10 ? g.toFixed(1) : Math.round(g)) + " g";
+  };
   for (const type of [...types].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))) {
     const row = document.createElement("label");
     row.className = "type-row";
-    for (const value of [type.name, time(type.seconds), (100 * type.seconds / (total || 1)).toFixed(1) + "%", length(type.filament)]) {
+    for (const value of [type.name, time(type.seconds), (100 * type.seconds / (total || 1)).toFixed(1) + "%", grams(type.filament)]) {
       const cell = document.createElement("span");
       cell.textContent = value;
       row.append(cell);
     }
+    if (type.filament) row.children[3].title = length(type.filament);
     row.style.setProperty("--role", type.colour);
     const toggle = document.createElement("input");
     toggle.type = "checkbox";
@@ -154,7 +161,7 @@ function addLegend(viewer, types, scheme, refresh) {
     panel.append(row);
   }
   const note = document.createElement("small");
-  note.textContent = "Total path · " + length(filament) + " filament · " + time(total) +
-    " motion*\n*Estimated from commanded speeds. Excludes heating, acceleration and waits.";
+  note.textContent = "Total path · " + grams(filament) + " filament (" + length(filament) + ") · " + time(total) +
+    " motion*\n*Estimated from commanded speeds. Excludes heating, acceleration and waits. Grams assume PLA density.";
   panel.append(note);
 }
