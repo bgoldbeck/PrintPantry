@@ -1,7 +1,7 @@
 // "Slice for U1 / P1S" dialog. The slicer runs on the NAS (OrcaSlicer's
 // command line in its own container); new files land in the model's
 // "sliced" folder and show up under Print files.
-import { loadPrinters, printerById, stateBadge, watchToolheads } from "./printers.js";
+import { colorName, loadPrinters, printerById, stateBadge, watchToolheads } from "./printers.js";
 import { createPartsViewer, createToolpathViewer, IDENTITY3, isIdentity, mulM, turnM } from "./viewer.js";
 import { createProcessPanel } from "./process.js";
 import { presetShort, processLabel } from "./presetnames.js";
@@ -1081,6 +1081,12 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       return `<button type="button" class="sw${headInfo(i).empty ? " empty" : ""}" data-set="${i + 1}" style="--c:${esc(c)};--on:${inkOn(c)}" title="${esc(headTitle(i))}">${esc(slotTag(i))}</button>`;
     }).join("") + (many ? `<button type="button" class="sw off" data-set="0" title="Don't print this piece">✕</button>` : "");
     const dynamic = `
+      <div class="head-key">${Array.from({ length: n }, (_, i) => {
+        const k = headInfo(i), c = slotColour(i);
+        const cname = k.empty ? "" : colorName((c || "").slice(0, 7));
+        return `<span class="key" title="${esc(headTitle(i))}"><span class="sw${k.empty ? " empty" : ""}" style="--c:${esc(c)};--on:${inkOn(c)}">${esc(slotTag(i))}</span>`
+          + `<span><b>${esc([cname, k.empty ? "Empty" : k.type].filter(Boolean).join(" "))}</b><small>${esc(k.detail || "")}</small></span></span>`;
+      }).join("")}</div>
       <small class="brush-hint">${many ? `Pick each piece's ${amsSlots ? "AMS slot" : isU1 ? "toolhead" : "filament"} on its row. Click a piece in the preview to find its row.`
         : `Print this piece from ${amsSlots ? "AMS slot" : isU1 ? "toolhead" : "filament"}:`}</small>
       <div class="obj-rows">${objs.items.map((it, i) => `
@@ -1214,6 +1220,11 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       prev.innerHTML = "";
       viewer = createPartsViewer(prev, buf, {
         bed: BEDS[printerId],
+        onLook: (side) => {
+          prev.querySelectorAll(".view-btns [data-look]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+          const note = prev.querySelector(".view-note");
+          if (note) note.hidden = side !== "bottom";
+        },
         // Clicking a piece lights up its row (click it again to let go); its toolhead is picked there.
         onPick: (i) => {
           if (!objs.items[i] || objs.items.length < 2) return;
@@ -1240,10 +1251,12 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const names = hidden.map((i) => objs.items[i]?.name).filter(Boolean);
     const bar = document.createElement("div");
     bar.className = "view-btns";
-    bar.innerHTML = `<button type="button" data-look="above" title="Look from above">Top</button>
-      <button type="button" data-look="below" title="Look from under the bed: the face that prints on the plate">Underneath</button>`;
+    bar.innerHTML = `<button type="button" data-look="above" title="Angled view from above">3D</button>
+      <button type="button" data-look="below" title="Angled view from under the bed: the face that prints on the plate">Underneath</button>`;
     const set = (where) => {
       v.look(where);
+      const note = prev.querySelector(".view-note");
+      if (note) note.hidden = where !== "below";
       bar.querySelectorAll("[data-look]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.look === where)));
     };
     bar.onclick = (e) => { const b = e.target.closest("[data-look]"); if (b) set(b.dataset.look); };

@@ -413,7 +413,7 @@ export function renderSet(parts, { width = 640, height = 400 } = {}) {
 // ---------------------------------------------------------------- per-object preview
 // Shows the pieces of a model (from /api/slicer/objects/mesh), each in the
 // colour of the filament it will print with. Click a piece to pick it.
-export function createPartsViewer(container, buffer, { onPick, bed = null } = {}) {
+export function createPartsViewer(container, buffer, { onPick, onLook, bed = null } = {}) {
   const dv = new DataView(buffer);
   let off = 0;
   const count = dv.getUint32(off, true); off += 4;
@@ -478,6 +478,7 @@ export function createPartsViewer(container, buffer, { onPick, bed = null } = {}
   const view = bed ? new THREE.Vector3(Math.max(size.x, bed[0] * 0.3), size.y, Math.max(size.z, bed[1] * 0.3)) : size;
   frameCamera(camera, view, controls);
   const homeCam = camera.position.clone();
+  const cube = viewCube(container, camera, controls, (side) => { look(side); onLook?.(side); });
 
   function resize() {
     const w = container.clientWidth || 400;
@@ -500,6 +501,7 @@ export function createPartsViewer(container, buffer, { onPick, bed = null } = {}
     if (plate) plate.visible = !below;
     grid.visible = !below;
     renderer.render(scene, camera);
+    cube.draw();
   })();
 
   // Pieces nothing can see from above: inlays printed face down under
@@ -537,10 +539,15 @@ export function createPartsViewer(container, buffer, { onPick, bed = null } = {}
     return out;
   }
   // Swing the camera to look from above (the usual) or from under the bed.
+  // "above"/"below" are angled 3D views; top, bottom, front, back, left and
+  // right look straight at that side (front = the bed's front edge).
   function look(where) {
     const t = controls.target;
     const p = homeCam.clone().sub(t);
+    const d = p.length() * 0.8, e = d * 0.002;  // a hair off the pole keeps the orbit steady
+    const sides = { top: [0, d, e], bottom: [0, -d, e], front: [0, 0, d], back: [0, 0, -d], left: [-d, 0, 0], right: [d, 0, 0] };
     if (where === "below") p.set(p.x * 0.45, -Math.abs(p.y) * 0.95, p.z * 0.45);
+    else if (sides[where]) p.set(...sides[where]);
     camera.position.copy(t).add(p);
     camera.lookAt(t);
     controls.update();
@@ -710,8 +717,85 @@ export function createPartsViewer(container, buffer, { onPick, bed = null } = {}
       meshes.forEach((m) => { m.geometry.dispose(); m.material.dispose(); });
       brims.forEach((b) => { b.geometry.dispose(); b.material.dispose(); });
       grid.geometry.dispose();
+      cube.dispose();
       if (plate) { plate.geometry.dispose(); plate.material.dispose(); }
       renderer.dispose();
+      el.remove();
+    },
+  };
+}
+
+// ---------------------------------------------------------------- view cube
+// A small cube in the preview's corner that turns with the camera, like the
+// one in CAD programs. Click a face to look straight at that side.
+const CUBE_FACES = ["right", "left", "top", "bottom", "front", "back"];  // BoxGeometry face order: +x -x +y -y +z -z
+function faceTexture(label, hot) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  g.fillStyle = hot ? "#e07b4c" : "#9aa0a8";
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = "#3d4249";
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, 122, 122);
+  g.fillStyle = hot ? "#fff" : "#1d2024";
+  g.font = "bold 34px system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(label, 64, 66);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function viewCube(container, camera, controls, onSide) {
+  const size = 100;
+  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  r.setSize(size, size, false);
+  const el = r.domElement;
+  el.className = "view-cube";
+  el.title = "Click a side to look straight at it";
+  container.appendChild(el);
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+  const labels = CUBE_FACES.map((f) => f[0].toUpperCase() + f.slice(1));
+  const plain = labels.map((l) => faceTexture(l, false));
+  const hot = labels.map((l) => faceTexture(l, true));
+  const mats = plain.map((t) => new THREE.MeshBasicMaterial({ map: t }));
+  const box = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), mats);
+  scene.add(box);
+  const ray = new THREE.Raycaster();
+  let over = -1;
+  const faceAt = (e) => {
+    const b = el.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1), cam);
+    const hit = ray.intersectObject(box, false)[0];
+    return hit ? hit.face.materialIndex : -1;
+  };
+  const setOver = (i) => {
+    if (i === over) return;
+    if (over >= 0) mats[over].map = plain[over];
+    over = i;
+    if (over >= 0) mats[over].map = hot[over];
+    el.style.cursor = over >= 0 ? "pointer" : "default";
+  };
+  el.addEventListener("pointermove", (e) => setOver(faceAt(e)));
+  el.addEventListener("pointerleave", () => setOver(-1));
+  el.addEventListener("click", (e) => { const i = faceAt(e); if (i >= 0) onSide(CUBE_FACES[i]); });
+  const dir = new THREE.Vector3();
+  return {
+    draw() {
+      dir.copy(camera.position).sub(controls.target).normalize().multiplyScalar(7.5);
+      cam.position.copy(dir);
+      cam.up.copy(camera.up);
+      cam.lookAt(0, 0, 0);
+      r.render(scene, cam);
+    },
+    dispose() {
+      box.geometry.dispose();
+      mats.forEach((m) => m.dispose());
+      [...plain, ...hot].forEach((t) => t.dispose());
+      r.dispose();
       el.remove();
     },
   };

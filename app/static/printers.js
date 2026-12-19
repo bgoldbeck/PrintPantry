@@ -495,7 +495,7 @@ const FILAMENT_COLORS = [
 ];
 
 // Closest everyday name for a colour, e.g. "#FFD200" -> "Yellow".
-function colorName(hex) {
+export function colorName(hex) {
   const rgb = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
   if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return "";
   const [r, g, b] = rgb(hex);

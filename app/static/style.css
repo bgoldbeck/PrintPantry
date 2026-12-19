@@ -1804,3 +1804,13 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
 /* Slice dialog: the piece clicked in the preview */
 .slice-dialog .obj-row.picked { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); outline: 2px solid var(--accent); outline-offset: -2px; }
 .slice-dialog small.brush-hint { display: block; color: var(--ink-2); }
+/* Slice dialog: what each toolhead holds, and the preview's view box */
+.slice-dialog .head-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 2px; }
+.slice-dialog .head-key .key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.slice-dialog .head-key .sw { width: 24px; height: 24px; font-size: .7rem; font-weight: 700; display: inline-grid; place-items: center; cursor: default; flex: none; }
+.slice-dialog .head-key b { font-size: .82rem; }
+.slice-dialog .head-key small { display: block; font-size: .7rem; color: var(--ink-2); line-height: 1.1; }
+.obj-preview .view-btns { display: grid; grid-template-columns: repeat(4, auto); gap: 3px; }
+.obj-preview .view-btns button { padding: 2px 7px; font-size: .7rem; }
+.obj-preview canvas.view-cube { position: absolute; top: 4px; right: 4px; width: 100px; height: 100px; cursor: default; }
+.obj-preview .view-btns { display: flex; right: auto; left: 8px; }
