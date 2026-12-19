@@ -1801,3 +1801,6 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
 .use-chip.last { background: color-mix(in srgb, #d9a35a 16%, transparent); color: inherit; }
 .use-chip.warn { background: color-mix(in srgb, #d9a35a 35%, transparent); color: inherit; font-weight: 600; }
 .use-chip.bad { background: color-mix(in srgb, #c0392b 30%, transparent); color: inherit; font-weight: 600; }
+/* Slice dialog: the piece clicked in the preview */
+.slice-dialog .obj-row.picked { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); outline: 2px solid var(--accent); outline-offset: -2px; }
+.slice-dialog small.brush-hint { display: block; color: var(--ink-2); }

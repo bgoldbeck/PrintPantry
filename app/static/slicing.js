@@ -294,7 +294,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     : amsSlots ? (head(i)?.label || `${"ABCD"[Math.floor(i / 4)] || "#"}${(i % 4) + 1}`) : `${i + 1}`);
   const siblings = (ctx.siblings || []).filter((s) => s.id !== file.id);
   // Per-object state, filled by loadObjects().
-  const objs = { items: [], assign: {}, together: new Set(), keep: null, active: false, brush: 1, overlapping: false,
+  const objs = { items: [], assign: {}, together: new Set(), keep: null, active: false, overlapping: false,
     compact: false, copies: 1, max: 1, counts: {}, mainCount: 1, scale: [1, 1, 1], lock: true };
   // A build set (ctx.set = {name, parts: [{id, qty}]}): those STLs and counts on the plate.
   const kit = ctx.set || null;
@@ -697,8 +697,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       row.style.setProperty("--c", isOff(it) ? "transparent" : slotColour(slot - 1));
       row.querySelectorAll("[data-set]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.set) === slot)));
     });
-    const activeSlot = objs.items.length === 1 ? slotOf(objs.items[0]) : objs.brush;
-    objBox.querySelectorAll("[data-brush]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.brush) === activeSlot)));
+    objBox.querySelectorAll("[data-row]").forEach((row) => row.classList.toggle("picked", Number(row.dataset.row) === objs.picked));
     viewer?.setColours(objs.items.map((it) => (isOff(it) ? null : slotColour(slotOf(it) - 1))));
     markUnused();
     // The slicer lays out separate objects itself when it gets a plain file
@@ -1076,24 +1075,14 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const many = objs.items.length > 1;
     const painted = objs.items.some((it) => it.painted);
     const box = objBox.querySelector("[data-obj-dynamic]");
-    // Big swatches, one per toolhead: assign a lone piece directly, or pick a brush for multiple pieces.
-    const cards = Array.from({ length: n }, (_, i) => {
-      const k = headInfo(i);
-      return `<button type="button" class="head-card${k.empty ? " empty" : ""}" data-brush="${i + 1}" style="--c:${esc(k.colour)};--on:${inkOn(k.colour)}" title="${esc(headTitle(i))}">
-        <span class="chip">${esc(slotTag(i))}</span><span class="head-txt"><b>${esc(k.type)}</b><small>${esc(k.detail) || "&nbsp;"}</small></span></button>`;
-    }).join("");
     // Small swatches on each piece's row: click one to put the piece on that toolhead.
     const sws = Array.from({ length: n }, (_, i) => {
       const c = slotColour(i);
       return `<button type="button" class="sw${headInfo(i).empty ? " empty" : ""}" data-set="${i + 1}" style="--c:${esc(c)};--on:${inkOn(c)}" title="${esc(headTitle(i))}">${esc(slotTag(i))}</button>`;
     }).join("") + (many ? `<button type="button" class="sw off" data-set="0" title="Don't print this piece">✕</button>` : "");
     const dynamic = `
-      <div class="brush">
-        ${many ? `<div class="brush-hint"><small><b>Paint pieces:</b> pick ${amsSlots ? "an AMS slot" : isU1 ? "a toolhead" : "a filament"}, then click pieces in the preview (or use each piece's dots below)</small>
-          <button type="button" class="head-off" data-brush="0" title="Click pieces to leave them off the plate">✕ Don't print</button></div>`
-          : `<small>Print this piece from ${amsSlots ? "AMS slot" : isU1 ? "toolhead" : "filament"}:</small>`}
-        <div class="head-cards">${cards}</div>
-      </div>
+      <small class="brush-hint">${many ? `Pick each piece's ${amsSlots ? "AMS slot" : isU1 ? "toolhead" : "filament"} on its row. Click a piece in the preview to find its row.`
+        : `Print this piece from ${amsSlots ? "AMS slot" : isU1 ? "toolhead" : "filament"}:`}</small>
       <div class="obj-rows">${objs.items.map((it, i) => `
         <div class="obj-row" data-row="${i}">
           <span class="obj-name">${esc(it.name)}<small>${sizeOf(it).map(mm).join(" × ")} mm${proj.plates > 1 && it.plate ? ` · plate ${it.plate}` : ""}${it.painted ? " · painted" : ""}</small></span>
@@ -1132,16 +1121,12 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     }
     const dyn = objBox.querySelector("[data-obj-dynamic]");
     dyn.onclick = (e) => {
-      const b = e.target.closest("[data-brush]");
-      if (b && many) { objs.brush = Number(b.dataset.brush); objs.brushSet = true; paintObjects(); return; }
       const set = e.target.closest("[data-set]");
-      if (!b && !set) return;
-      const piece = b ? objs.items[0] : objs.items[Number(set.closest("[data-row]").dataset.row)];
+      if (!set) return;
+      const piece = objs.items[Number(set.closest("[data-row]").dataset.row)];
       if (!piece) return;
       const before = choices();
-      objs.assign[piece.key] = Number(b ? b.dataset.brush : set.dataset.set);
-      // Until a brush is picked by hand, it follows the last slot used, so the lit card matches.
-      if (!b && many && !objs.brushSet && Number(set.dataset.set) > 0) objs.brush = Number(set.dataset.set);
+      objs.assign[piece.key] = Number(set.dataset.set);
       forcePresets();
       savePlate();
       syncRows();
@@ -1149,7 +1134,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       paintObjects();
     };
     dyn.onmouseover = (e) => { const r = e.target.closest("[data-row]"); viewer?.highlight(r ? Number(r.dataset.row) : null); };
-    dyn.onmouseleave = () => viewer?.highlight(null);
+    dyn.onmouseleave = () => viewer?.highlight(objs.picked ?? null);
   }
 
   let loadSeq = 0;
@@ -1180,11 +1165,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       for (const it of objs.items) if (savedPlate.off.includes(it.key)) objs.assign[it.key] = 0;
     }
     compactFilaments();
-    // Paint with the slot most pieces already use, so the highlighted card matches the plate.
-    const tally = {};
-    for (const it of objs.items) if (!isOff(it)) tally[slotOf(it)] = (tally[slotOf(it)] || 0) + 1;
-    const top = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
-    if (top && objs.items.length > 1 && !objs.brushSet) objs.brush = Number(top[0]);
+    objs.picked = null;
     forcePresets();
     objs.active = objs.items.length > 0 || extraList().length > 0 || objs.copies > 1;
     objs.q = q;
@@ -1233,15 +1214,13 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       prev.innerHTML = "";
       viewer = createPartsViewer(prev, buf, {
         bed: BEDS[printerId],
+        // Clicking a piece lights up its row (click it again to let go); its toolhead is picked there.
         onPick: (i) => {
-          const it = objs.items[i];
-          if (!it || objs.items.length < 2) return;
-          objs.assign[it.key] = objs.brush;
-          forcePresets();
-          savePlate();
-          syncRows();
+          if (!objs.items[i] || objs.items.length < 2) return;
+          objs.picked = objs.picked === i ? null : i;
+          viewer?.highlight(objs.picked);
           paintObjects();
-          objBox.querySelector(`[data-row="${i}"]`)?.scrollIntoView({ block: "nearest" });
+          if (objs.picked !== null) objBox.querySelector(`[data-row="${i}"]`)?.scrollIntoView({ block: "nearest" });
         },
       });
       paintObjects();
