@@ -991,8 +991,8 @@ def run_job(job: Job) -> None:
                                      job.colours or None,
                                      job.overrides if job.mode == "project" else None,
                                      temps if any(temps) else None)
-            if other_bed(info, printer):
-                place_tower_for_bed(job, work, inp)
+            if other_bed(info, printer) and place_tower_for_bed(job, work, inp):
+                placed = True
             if job.scale:
                 # Each object scaled where it stands (settings, modifiers and
                 # painted colours stay as the project has them).
@@ -1250,22 +1250,35 @@ def invalid_keys(stderr: str) -> list[str]:
     return re.findall(r"^(\w+): .* not in range", stderr, re.M)
 
 
-def place_tower_for_bed(job: Job, work: Path, inp: Path) -> None:
+def place_tower_for_bed(job: Job, work: Path, inp: Path) -> bool:
     """A project laid out for another printer keeps that bed's prime tower
-    spot, which on a smaller bed lands on the re-arranged objects (-101,
-    G-code conflicts). Put the tower in this bed's back-left corner, where
-    the slicer's arrange leaves room for it."""
+    spot, which on a smaller bed (U1 to P1S) lands on the objects (-101,
+    G-code conflicts). Slide the objects, layout kept, to the bed's right
+    edge and put the tower in the strip left over. True when the objects
+    were placed that way (the slicer then mustn't re-arrange them)."""
     machine_file, proc_file = work / "machine.json", work / "process.json"
     if not machine_file.exists():
-        return
-    x0, y0, x1, y1 = L.bed_of(json.loads(machine_file.read_text()))
-    spot = {"wipe_tower_x": [f"{x0 + 10:g}"], "wipe_tower_y": [f"{max(y0 + 10, y1 - 90):g}"]}
+        return False
+    proc = json.loads(proc_file.read_text()) if proc_file.exists() else {}
+    if not _on(proc.get("enable_prime_tower", "1")):
+        return False
+    bed = L.bed_of(json.loads(machine_file.read_text()))
+    try:
+        width = float(str(proc.get("prime_tower_width") or 35).split(",")[0])
+        brim = float(str(proc.get("prime_tower_brim_width") or 3).split(",")[0])
+    except ValueError:
+        width, brim = 35.0, 3.0
+    spot_xy = O.make_room_for_tower(inp, bed, width, brim if brim >= 0 else 5.0)
+    if not spot_xy:
+        return False
+    spot = {"wipe_tower_x": [f"{spot_xy[0]:.1f}"], "wipe_tower_y": [f"{spot_xy[1]:.1f}"]}
     project.set_settings(inp, spot)
     if proc_file.exists():
         proc = json.loads(proc_file.read_text())
         project.apply_overrides(proc, spot)
         proc_file.write_text(json.dumps(proc, indent=4))
-    job.log += f"prime tower placed at x={spot['wipe_tower_x'][0]}, y={spot['wipe_tower_y'][0]} for this bed\n"
+    job.log += f"objects moved right, prime tower at x={spot['wipe_tower_x'][0]}, y={spot['wipe_tower_y'][0]} for this bed\n"
+    return True
 
 
 def other_bed(info, printer: Printer) -> bool:

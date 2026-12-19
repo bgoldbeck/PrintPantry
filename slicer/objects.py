@@ -211,6 +211,66 @@ def scale_3mf(path: Path, s: tuple) -> int:
     return done
 
 
+def make_room_for_tower(path: Path, bed: tuple, tower_w: float, brim: float, edge: float = 2.0,
+                        gap: float = 4.0) -> tuple[float, float] | None:
+    """Slide all of a 3MF's printable objects together (keeping their layout)
+    to the right edge of the bed, centred front to back, leaving a strip on
+    the left for the prime tower. Returns the tower's (x, y), front-left
+    corner, or None (nothing moved) when the layout is too wide for that."""
+    x0, y0, x1, y1 = bed
+    with zipfile.ZipFile(path) as zin:
+        infos = zin.infolist()
+        data = {i.filename: zin.read(i) for i in infos}
+        if MODEL not in data:
+            return None
+        model = _Model(zin, True)
+        raw = data[MODEL]
+        b = _BUILD_RE.search(raw)
+        if not b:
+            return None
+        lo = [float("inf")] * 2
+        hi = [float("-inf")] * 2
+        for m in _ITEM_RE.finditer(b.group(2)):
+            tag = m.group(0)
+            if _attr(tag, "printable") == "0":
+                continue
+            t = parse_transform(_attr(tag, "transform"))
+            tris = array("f")
+            for pid, f, pm in model.parts(_attr(tag, "p:path") or MODEL, _attr(tag, "objectid"), IDENTITY):
+                tris.extend(model.mesh(f, pid, compose(pm, t)))
+            if tris:
+                a, z = bbox(tris)
+                lo = [min(lo[0], a[0]), min(lo[1], a[1])]
+                hi = [max(hi[0], z[0]), max(hi[1], z[1])]
+    if lo[0] == float("inf"):
+        return None
+    w, d = hi[0] - lo[0], hi[1] - lo[1]
+    tx = x0 + brim + 1
+    left = x1 - edge - w
+    if left < tx + tower_w + brim + gap or d > (y1 - y0) - 2 * edge:
+        return None
+    dx, dy = left - lo[0], y0 + ((y1 - y0) - d) / 2 - lo[1]
+
+    def one(m: re.Match) -> bytes:
+        tag = m.group(0)
+        t = list(parse_transform(_attr(tag, "transform")))
+        t[9] += dx
+        t[10] += dy
+        value = " ".join("%.9g" % v for v in t).encode()
+        pat = (_ATTR_RE % "transform").encode()
+        if re.search(pat, tag):
+            return re.sub(pat, lambda a: a.group(1) + value + a.group(3), tag, count=1)
+        return re.sub(rb"\s*(/?>)$", lambda e: b' transform="' + value + b'"' + e.group(1), tag, count=1)
+
+    data[MODEL] = raw[:b.start(2)] + _ITEM_RE.sub(one, b.group(2)) + raw[b.end(2):]
+    tmp = path.with_name(path.name + ".part")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for i in infos:
+            zout.writestr(i, data[i.filename])
+    tmp.replace(path)
+    return tx, y0 + (y1 - y0) / 2 - 30
+
+
 def bbox(tris: array) -> tuple[list[float], list[float]]:
     if not tris:
         return [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
