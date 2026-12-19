@@ -745,3 +745,17 @@ def test_trial_slice_keeps_library_untouched(svc, tmp_path, monkeypatch):
     blob = (service.WORK / "previews" / (job.id + ".bin")).read_bytes()
     assert blob.startswith(b"PPTP") and b"LYRS" in blob and b"Outer wall" in blob and b"DIMS" in blob
     assert job.outputs == [] and not (svc / "sliced" / "trial_U1.gcode").exists()
+
+
+def test_ooze_prevention_dropped_on_single_nozzle_ams():
+    class J:
+        warnings: list = []
+    job = J()
+    job.warnings = []
+    process = {"ooze_prevention": "1"}
+    service.drop_toolchanger_only(job, {"single_extruder_multi_material": "1"}, process)
+    assert process["ooze_prevention"] == "0" and job.warnings
+    process = {"ooze_prevention": "1"}
+    job.warnings = []
+    service.drop_toolchanger_only(job, {"single_extruder_multi_material": "0"}, process)
+    assert process["ooze_prevention"] == "1" and not job.warnings

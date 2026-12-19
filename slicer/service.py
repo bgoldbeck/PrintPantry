@@ -800,6 +800,20 @@ def common_filament_keys(fils: list[dict]) -> list[str]:
     return dropped
 
 
+def _on(value) -> bool:
+    v = value[0] if isinstance(value, list) and value else value
+    return str(v).strip().lower() in ("1", "true")
+
+
+def drop_toolchanger_only(job: Job, machine: dict, process: dict) -> None:
+    """Settings that only work on a toolchanger (U1), carried over from a
+    project made for one, make a single-nozzle AMS printer (P1S) refuse to
+    slice (-51). Turn them off there."""
+    if _on(machine.get("single_extruder_multi_material")) and _on(process.get("ooze_prevention")):
+        process["ooze_prevention"] = "0"
+        job.warnings.append("Turned off ooze prevention: it only works on printers with a nozzle per filament")
+
+
 def build_settings(job: Job, printer: Printer, work: Path, info: project.ProjectInfo) -> list[str]:
     """Flat preset files for the CLI; returns the extra arguments."""
     lib = PRESETS.get()
@@ -811,6 +825,7 @@ def build_settings(job: Job, printer: Printer, work: Path, info: project.Project
         raise RuntimeError(str(exc)) from exc
     if job.overrides:
         project.apply_overrides(process, job.overrides)
+    drop_toolchanger_only(job, machine, process)
     for f in fils:
         fill_plate_temps(f)
     common_filament_keys(fils)
