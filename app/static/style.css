@@ -1814,3 +1814,8 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
 .obj-preview .view-btns button { padding: 2px 7px; font-size: .7rem; }
 .obj-preview canvas.view-cube { position: absolute; top: 4px; right: 4px; width: 100px; height: 100px; cursor: default; }
 .obj-preview .view-btns { display: flex; right: auto; left: 8px; }
+/* Layer preview: see-through bed toggle over the 3D view */
+.toolpath-viewport { position: relative; }
+.toolpath-viewport .bed-keys { position: absolute; top: 8px; left: 8px; display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 10px; background: rgb(0 0 0 / 45%); color: #fff; font-size: .8rem; }
+.toolpath-viewport .bed-keys .check { margin: 0; font-weight: 500; color: #fff; }
+.toolpath-viewport .bed-keys button { padding: 3px 9px; font-size: .75rem; }

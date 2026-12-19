@@ -1225,6 +1225,30 @@ export function createToolpathViewer(container, buffer) {
     });
   }
 
+  // See-through bed: hide the plate (grid stays faint) so the first layer
+  // shows from underneath, e.g. text printed face down. "From below" turns
+  // the 3D view to look up at it.
+  let bedKeys = null;
+  if (layers) {
+    bedKeys = document.createElement("div");
+    bedKeys.className = "bed-keys";
+    bedKeys.innerHTML = `<label class="check" title="Hide the build plate so the first layer can be seen from underneath"><input type="checkbox" data-see-bed> See-through bed</label>
+      <button type="button" class="small" data-from-below title="Look up at the first layer through the bed">From below</button>`;
+    viewport.appendChild(bedKeys);
+    const box = bedKeys.querySelector("[data-see-bed]");
+    const seeThrough = (on) => { box.checked = on; plate.visible = !on; grid.material.opacity = on ? 0.2 : 0.5; invalidate(); };
+    box.onchange = () => seeThrough(box.checked);
+    bedKeys.querySelector("[data-from-below]").onclick = () => {
+      seeThrough(true);
+      if (topView) viewer.querySelector("[data-top-view]")?.click();
+      const t = controls.target, p = camera.position.clone().sub(t);
+      camera.position.set(t.x + p.x * 0.5, t.y - Math.max(Math.abs(p.y), p.length() * 0.6), t.z + p.z * 0.5);
+      camera.lookAt(t);
+      controls.update();
+      invalidate();
+    };
+  }
+
   function resize() {
     const w = viewport.clientWidth || 400, h = viewport.clientHeight || 240;
     renderer.setSize(w, h, false);
