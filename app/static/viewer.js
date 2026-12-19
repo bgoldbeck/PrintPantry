@@ -442,6 +442,9 @@ export function createPartsViewer(container, buffer, { onPick, bed = null } = {}
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   container.appendChild(renderer.domElement);
   const { scene } = buildScene(new THREE.Color("#999"));
+  const under = new THREE.DirectionalLight(0xffffff, 1.6);  // lights the underside view
+  under.position.set(0.6, -2, 1.1);
+  scene.add(under);
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 10000);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -474,6 +477,7 @@ export function createPartsViewer(container, buffer, { onPick, bed = null } = {}
   // Frame the model, but show enough of the plate to judge its size on it.
   const view = bed ? new THREE.Vector3(Math.max(size.x, bed[0] * 0.3), size.y, Math.max(size.z, bed[1] * 0.3)) : size;
   frameCamera(camera, view, controls);
+  const homeCam = camera.position.clone();
 
   function resize() {
     const w = container.clientWidth || 400;
@@ -490,8 +494,57 @@ export function createPartsViewer(container, buffer, { onPick, bed = null } = {}
     if (disposed) return;
     frame = requestAnimationFrame(tick);
     controls.update();
+    // Looking from under the bed: drop the plate and grid so the
+    // underside (face-down text, inlays) shows and can be clicked.
+    const below = camera.position.y < controls.target.y - 0.01 && camera.position.y < 0;
+    if (plate) plate.visible = !below;
+    grid.visible = !below;
     renderer.render(scene, camera);
   })();
+
+  // Pieces nothing can see from above: inlays printed face down under
+  // another piece (text in the bottom of a coaster). Candidates sit inside
+  // a taller piece's footprint; rays straight down then confirm no part of
+  // them is the first thing hit.
+  function covered() {
+    scene.updateMatrixWorld(true);
+    const boxes = meshes.map((m) => new THREE.Box3().setFromObject(m));
+    const down = new THREE.Raycaster();
+    const dir = new THREE.Vector3(0, -1, 0);
+    const out = [];
+    meshes.forEach((m, i) => {
+      if (!m.visible) return;
+      const b = boxes[i];
+      const over = meshes.filter((o, j) => j !== i && o.visible && boxes[j].max.y > b.max.y + 0.01
+        && boxes[j].min.x <= b.min.x + 0.01 && boxes[j].max.x >= b.max.x - 0.01
+        && boxes[j].min.z <= b.min.z + 0.01 && boxes[j].max.z >= b.max.z - 0.01);
+      if (!over.length) return;
+      const N = 10, top = Math.max(...over.map((o) => boxes[meshes.indexOf(o)].max.y)) + 5;
+      let seenUnder = false;
+      for (let a = 0; a < N; a++) {
+        for (let c = 0; c < N; c++) {
+          const x = b.min.x + ((a + 0.5) / N) * (b.max.x - b.min.x);
+          const z = b.min.z + ((c + 0.5) / N) * (b.max.z - b.min.z);
+          down.set(new THREE.Vector3(x, top, z), dir);
+          const hit = down.intersectObjects([m, ...over], false)[0];
+          if (!hit) continue;
+          if (hit.object === m) return;  // part of it shows from above
+          if (down.intersectObject(m, false).length) seenUnder = true;
+        }
+      }
+      if (seenUnder) out.push(i);
+    });
+    return out;
+  }
+  // Swing the camera to look from above (the usual) or from under the bed.
+  function look(where) {
+    const t = controls.target;
+    const p = homeCam.clone().sub(t);
+    if (where === "below") p.set(p.x * 0.45, -Math.abs(p.y) * 0.95, p.z * 0.45);
+    camera.position.copy(t).add(p);
+    camera.lookAt(t);
+    controls.update();
+  }
 
   // A click (not a drag) picks the piece under the pointer.
   const ray = new THREE.Raycaster();
@@ -646,6 +699,8 @@ export function createPartsViewer(container, buffer, { onPick, bed = null } = {}
     setScale,
     setColours(colours) { last = colours; paint(colours); },
     highlight(i) { lit = i ?? null; paint(last); },
+    covered,
+    look,
     show(visible) { meshes.forEach((m, i) => (m.visible = visible[i] !== false)); },
     dispose() {
       disposed = true;

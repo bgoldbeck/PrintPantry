@@ -866,7 +866,11 @@ def threemf_items(path: Path, with_mesh: bool = False) -> list[Item]:
                 part_cfg = cfg_parts.get(pid)
                 if split:
                     key = f"o{oid}:{pid}"
-                    name = f"{oname} · {(_meta(part_cfg, 'name') if part_cfg is not None else '') or 'part ' + str(pid)}"
+                    pname = (_meta(part_cfg, "name") if part_cfg is not None else "") or f"part {pid}"
+                    # "Coaster" + "Coaster - Text" reads as "Coaster · Text", not the name twice.
+                    if pname.lower().startswith(oname.lower()) and pname[len(oname):].strip(" -_·:"):
+                        pname = pname[len(oname):].strip(" -_·:")
+                    name = f"{oname} · {pname}"
                     ext = _slot(_meta(part_cfg, "extruder") if part_cfg is not None else None, o_ext)
                 else:
                     key, name, ext = f"o{oid}", oname, o_ext

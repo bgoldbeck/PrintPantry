@@ -493,3 +493,17 @@ def test_customize_stl_is_one_piece(tmp_path):
     assert len(O.stl_items([beside])) == 1
     other = write_stl(tmp_path / "set.stl", letters)
     assert len(O.stl_items([other])) == 6
+
+
+def test_part_name_drops_repeated_object_name(tmp_path):
+    p = bambu_3mf(tmp_path / "a.3mf")
+    # Rename parts "P2"/"P3" to repeat the object name, as generated coaster files do.
+    with zipfile.ZipFile(p) as zf:
+        files = {n: zf.read(n) for n in zf.namelist()}
+    cfg = files["Metadata/model_settings.config"].decode()
+    files["Metadata/model_settings.config"] = cfg.replace('value="P2"', 'value="Obj1 - White"').replace('value="P3"', 'value="Obj1"').encode()
+    with zipfile.ZipFile(p, "w") as zf:
+        for n, b in files.items():
+            zf.writestr(n, b)
+    names = [i.name for i in O.threemf_items(p)]
+    assert names[1:] == ["Obj1 · White", "Obj1 · Obj1"]

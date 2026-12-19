@@ -1245,8 +1245,38 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
         },
       });
       paintObjects();
+      viewButtons(prev);
     } catch (e) {
       prev.innerHTML = `<small class="muted">No preview (${esc(e.message)})</small>`;
+    }
+  }
+  // Top / Underneath buttons on the preview. Pieces printed face down under
+  // another one (text in a coaster's bottom) can't be seen from above, so the
+  // preview opens from underneath and says why.
+  function viewButtons(prev) {
+    const v = viewer;
+    if (!v) return;
+    let hidden = [];
+    try { hidden = v.covered(); } catch { hidden = []; }
+    const names = hidden.map((i) => objs.items[i]?.name).filter(Boolean);
+    const bar = document.createElement("div");
+    bar.className = "view-btns";
+    bar.innerHTML = `<button type="button" data-look="above" title="Look from above">Top</button>
+      <button type="button" data-look="below" title="Look from under the bed: the face that prints on the plate">Underneath</button>`;
+    const set = (where) => {
+      v.look(where);
+      bar.querySelectorAll("[data-look]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.look === where)));
+    };
+    bar.onclick = (e) => { const b = e.target.closest("[data-look]"); if (b) set(b.dataset.look); };
+    prev.append(bar);
+    if (hidden.length) {
+      const note = document.createElement("small");
+      note.className = "view-note";
+      note.textContent = `Seen from underneath: ${names.length > 2 ? `${hidden.length} pieces` : names.join(" and ")} print${hidden.length === 1 ? "s" : ""} face down under other pieces.`;
+      prev.append(note);
+      set("below");
+    } else {
+      set("above");
     }
   }
   loadObjects();

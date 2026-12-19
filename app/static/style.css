@@ -474,6 +474,11 @@ button .muted { opacity: .75; font-weight: 400; }
 .obj-field > div { display: grid; gap: 8px; min-width: 0; }
 .obj-preview { height: 240px; border-radius: 12px; background: var(--surface-2); display: grid; place-items: center; overflow: hidden; }
 .obj-preview canvas { width: 100%; height: 100%; display: block; cursor: pointer; }
+.obj-preview { position: relative; }
+.obj-preview .view-btns { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+.obj-preview .view-btns button { padding: 3px 9px; font-size: .75rem; border-radius: 8px; background: rgb(0 0 0 / 45%); color: #fff; border: 1px solid rgb(255 255 255 / 25%); }
+.obj-preview .view-btns button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.obj-preview .view-note { position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 4px 8px; border-radius: 8px; background: rgb(0 0 0 / 55%); color: #fff; font-size: .72rem; pointer-events: none; }
 .together { display: grid; gap: 2px; }
 .together .check { margin: 0; font-size: .9rem; }
 .brush { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
