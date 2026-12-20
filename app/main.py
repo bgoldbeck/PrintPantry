@@ -427,7 +427,45 @@ def create_app(
         source = read_source(m)
         if source:
             data["source"] = source
+        assembly = read_assembly(m)
+        if assembly:
+            data["assembly"] = assembly
         return data
+
+    def read_assembly(m) -> list | None:
+        """How the parts go together, for the "All parts" 3D view: assembly.json
+        in the model folder, a list of {file, position [x,y,z] mm, rotation
+        [x,y,z] degrees (OpenSCAD's rotate order), color, opacity}. Anything
+        malformed is left out rather than breaking the page."""
+        if "#" in m.relpath:
+            return None
+        try:
+            raw = json.loads((settings.library / m.relpath / "assembly.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return None
+        items = raw.get("parts") if isinstance(raw, dict) else raw
+        if not isinstance(items, list):
+            return None
+
+        def vec(v):
+            if not isinstance(v, list) or len(v) != 3:
+                return [0.0, 0.0, 0.0]
+            try:
+                return [float(x) for x in v]
+            except (TypeError, ValueError):
+                return [0.0, 0.0, 0.0]
+
+        out = []
+        for it in items:
+            if not isinstance(it, dict) or not isinstance(it.get("file"), str):
+                continue
+            part = {"file": it["file"], "position": vec(it.get("position")), "rotation": vec(it.get("rotation"))}
+            if isinstance(it.get("color"), str):
+                part["color"] = it["color"][:32]
+            if isinstance(it.get("opacity"), (int, float)):
+                part["opacity"] = max(0.05, min(1.0, float(it["opacity"])))
+            out.append(part)
+        return out or None
 
     def read_source(m) -> dict | None:
         """Where an imported model came from (written by the importer)."""

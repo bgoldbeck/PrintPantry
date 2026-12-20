@@ -17,6 +17,7 @@ const CUSTOMIZE_SCOPES = new Map();
 import { swatchHtml } from "./filament.js";
 import { historyPage, historyPanel } from "./history.js";
 import { guidePanel } from "./guide.js";
+import { showAllParts } from "./assembly.js";
 import { wikiPage } from "./wiki.js";
 import { costHtml, loadPricing, spoolsPage } from "./spools.js";
 import { settingsPage } from "./temps.js";
@@ -755,6 +756,7 @@ async function modelPage(id) {
         <div class="parts-filter">
           <input type="search" id="parts-filter" placeholder="Filter parts…" aria-label="Filter STL parts" autocomplete="off">
         </div>` : ""}
+      <button type="button" class="small ghost" data-all-parts title="Every STL of this model in one 3D view, a colour each${m.assembly ? ", or put together" : ""}">All parts in 3D</button>
       <button type="button" class="small ghost" data-add-stl title="Upload another STL from your computer into this model">+ Add STL</button>
     </div>
     <div class="parts-wrap${stls.length >= 6 ? " many" : ""}" id="parts">
@@ -1106,7 +1108,8 @@ async function modelPage(id) {
   holder.innerHTML = `<div class="loading" id="viewer-loading">Loading 3D view...</div>
     <div class="overlay"><span class="dims" id="dims"></span><span class="parts-legend" id="parts-legend" hidden></span>
       <span class="tools"><button class="small ghost" id="spin" title="Start or stop spinning">${icon("rotate-3d")}Spin</button>
-      <button class="small ghost" id="reset" title="Reset the camera">Reset</button></span></div>
+      <button class="small ghost" id="reset" title="Reset the camera">Reset</button>
+      ${stls.length > 1 ? `<button class="small ghost" id="all-parts" title="Every STL of this model in one 3D view, a colour each${m.assembly ? ", or put together" : ""}">All parts</button>` : ""}</span></div>
     <div class="orient-bar" id="orient-bar"></div>`;
   // Print orientation: how the STL goes on the bed when sliced. Saved per STL
   // (the file isn't changed); without one the slicer auto-orients.
@@ -1128,6 +1131,18 @@ async function modelPage(id) {
   cleanup = () => viewer.dispose();
   document.getElementById("spin").onclick = () => viewer.toggleSpin();
   document.getElementById("reset").onclick = () => viewer.resetView();
+  // Big 3D view: every STL (or the highlighted one) with show/hide, wireframe,
+  // sizes, and assembly.json's layout when the model folder has one.
+  const open3d = (focus = null) => showAllParts({
+    title: focus ? stls.find((x) => x.id === focus)?.name : m.name,
+    parts: (focus ? stls.filter((x) => x.id === focus) : stls).map((x) => ({ id: x.id, name: x.name, url: viewUrl(x) })),
+    assembly: focus ? null : m.assembly || null,
+    focus,
+  });
+  const allBtn = document.getElementById("all-parts");
+  if (allBtn) allBtn.onclick = () => open3d();
+  const allBtn2 = document.querySelector("[data-all-parts]");
+  if (allBtn2) allBtn2.onclick = () => open3d();
   const orientBar = document.getElementById("orient-bar");
   function renderOrientBar(note = "") {
     if (!current) { orientBar.innerHTML = ""; return; }
@@ -1344,6 +1359,10 @@ async function modelPage(id) {
     const tip = sel.length === 1 ? `Delete ${sel[0].name} (print history stays)` : `Delete ${sel.length} STLs: ${sel.map((x) => x.name).join(", ")} (print history stays)`;
     return `<button type="button" class="small ghost danger-text" data-delete-file="${sel.map((x) => x.id).join(",")}" data-file-name="${esc(sel.map((x) => x.name).join("\n"))}" title="${esc(tip)}">${esc(label)}</button>`;
   }
+  actions.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-view3d]");
+    if (b) open3d(b.dataset.view3d);
+  });
   actions.addEventListener("change", (e) => {
     const sel = e.target.closest("[data-slice-printer]");
     if (!sel) return;
@@ -1427,6 +1446,7 @@ async function modelPage(id) {
           ${sliceHtml}
         </div>
         <div class="stl-actions-manage">
+          <button type="button" class="small ghost" data-view3d="${f.id}" title="Open ${esc(f.name)} in a big 3D view with wireframe and size">3D view</button>
           <a class="button small ghost" href="${fileUrl(f.id, true)}" title="Download ${esc(f.name)}" aria-label="Download ${esc(f.name)}">Download</a>
           <button type="button" class="small ghost" data-rename-file="${f.id}" data-file-name="${esc(f.name)}" title="Rename this STL file">Rename</button>
           <button type="button" class="small ghost" data-replace-file="${f.id}" data-file-name="${esc(f.name)}" title="Swap in a new STL from your computer. Name, matched 3MFs, tags and history stay">Replace</button>
