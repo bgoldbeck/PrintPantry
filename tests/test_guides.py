@@ -190,3 +190,22 @@ def test_model_assembly(client, library):
     ]
     (folder / "assembly.json").write_text("{not json")
     assert "assembly" not in client.get(f"/api/models/{client.model_id}").json()
+
+
+def test_model_extras(client, library):
+    url = f"/api/models/{client.model_id}"
+    assert "extras" not in client.get(url).json()
+    folder = library / "Tools" / "Tape Dispenser" / "pantry-extras"
+    folder.mkdir()
+    for name in ("simulator.html", "kit.zip", "trials.csv", "private.txt"):
+        (folder / name).write_text(name)
+    assert set(client.get(url).json()["extras"]) == {"simulator", "kit", "trials"}
+    sim = client.get(url + "/extras/simulator")
+    assert sim.text == "simulator.html"
+    policy = sim.headers["content-security-policy"]
+    assert "sandbox allow-scripts;" in policy and "allow-same-origin" not in policy
+    for key in ("kit", "trials"):
+        assert "attachment" in client.get(url + "/extras/" + key).headers["content-disposition"]
+    assert client.get(url + "/extras/private.txt").status_code == 404
+    (folder / "kit.zip").unlink()
+    assert client.get(url + "/extras/kit").status_code == 404

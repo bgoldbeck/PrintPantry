@@ -806,6 +806,11 @@ async function modelPage(id) {
     <p class="sub">${esc(m.path.replace(/#.*/, ""))}${m.source ? ` · from <a href="${esc(m.source.url)}" target="_blank" rel="noopener">${esc(m.source.site)}</a>${m.source.author ? ` by ${esc(m.source.author)}` : ""}${m.source.license ? ` · ${esc(m.source.license)}` : ""}` : ""}</p>
     <div class="tags-edit" id="tags"></div>
     ${m.source?.summary || m.source?.description ? `<details class="source-summary"><summary>Description from ${esc(m.source.site)}</summary><p>${esc(m.source.description || m.source.summary).replaceAll("\n", "<br>")}</p></details>` : ""}
+    ${m.extras?.length ? `<nav class="panel file-actions" aria-label="Project resources">
+      ${m.extras.includes("simulator") ? `<a class="button" href="/api/models/${m.id}/extras/simulator" target="_blank" rel="noopener noreferrer">Run simulator ↗</a>` : ""}
+      ${m.extras.includes("kit") ? `<a class="button ghost" href="/api/models/${m.id}/extras/kit" download>Download full kit (ZIP)</a>` : ""}
+      ${m.extras.includes("trials") ? `<a class="button ghost" href="/api/models/${m.id}/extras/trials" download>Trial results (CSV)</a>` : ""}
+    </nav>` : ""}
     <section class="panel builds" id="builds" hidden></section>
     <section class="panel guide" id="guide"></section>
     <div class="model-layout">

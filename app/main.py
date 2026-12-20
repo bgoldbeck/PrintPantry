@@ -430,7 +430,42 @@ def create_app(
         assembly = read_assembly(m)
         if assembly:
             data["assembly"] = assembly
+        extras = model_extras(m)
+        if extras:
+            data["extras"] = list(extras)
         return data
+
+    def model_extras(m) -> dict[str, Path]:
+        if "#" in m.relpath:
+            return {}
+        folder = model_dir(m) / "pantry-extras"
+        if folder.is_symlink() or not folder.is_dir():
+            return {}
+        files = {}
+        for name in ("simulator.html", "kit.zip", "trials.csv"):
+            path = folder / name
+            if not path.is_symlink() and path.is_file():
+                files[path.stem] = path
+        return files
+
+    @app.get("/api/models/{model_id}/extras/{key}")
+    def model_extra(model_id: str, key: str):
+        m = lib().models.get(model_id)
+        path = model_extras(m).get(key) if m else None
+        if not path:
+            raise HTTPException(404, "No such model extra")
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                   "Referrer-Policy": "no-referrer"}
+        if key == "simulator":
+            # Treat library HTML as untrusted. Only local inline code and blob modules
+            # run in the opaque sandbox, without access to Pantry cookies or APIs.
+            headers["Content-Security-Policy"] = (
+                "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' blob:; "
+                "style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; "
+                "form-action 'none'; frame-ancestors 'none'"
+            )
+            return FileResponse(path, media_type="text/html", headers=headers)
+        return FileResponse(path, filename=f"{m.name} - {path.name}", headers=headers)
 
     def read_assembly(m) -> list | None:
         """How the parts go together, for the "All parts" 3D view: assembly.json
