@@ -173,3 +173,20 @@ Pick a set above.
 
     bad = client.put(f"/api/models/{client.model_id}/guide", json={"markdown": "# G\n\n```builds\n[{oops\n```\n"}).json()
     assert bad["builds"] == [] and "isn't valid JSON" in bad["builds_error"]
+
+
+def test_model_assembly(client, library):
+    folder = library / "Tools" / "Tape Dispenser"
+    assert "assembly" not in client.get(f"/api/models/{client.model_id}").json()
+    (folder / "assembly.json").write_text(json.dumps([
+        {"file": "Pin.stl", "position": [0, 0, 12.5], "rotation": [180, 0, 0], "color": "Tomato", "opacity": 0.5},
+        {"file": "Spindle 1in.stl", "position": "bad"},
+        {"nofile": True},
+    ]))
+    got = client.get(f"/api/models/{client.model_id}").json()["assembly"]
+    assert got == [
+        {"file": "Pin.stl", "position": [0, 0, 12.5], "rotation": [180, 0, 0], "color": "Tomato", "opacity": 0.5},
+        {"file": "Spindle 1in.stl", "position": [0, 0, 0], "rotation": [0, 0, 0]},
+    ]
+    (folder / "assembly.json").write_text("{not json")
+    assert "assembly" not in client.get(f"/api/models/{client.model_id}").json()
