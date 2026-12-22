@@ -40,6 +40,7 @@ from .history import History
 from .history import make_router as history_router
 from .importer import SOURCE_FILE, Importer, ImportError_, safe_name, suggest_category
 from .parametric import make_router as parametric_router
+from .previews import CARD, Previews, snap
 from .printers import PrinterHub
 from .printers.api import make_router as printers_router
 from .scanner import UNCATEGORIZED, Scanner, make_id
@@ -73,6 +74,18 @@ def looks_like_stl(head: bytes, size: int) -> bool:
 # without their own thumbnail (drawn from the toolpath), and project 3MFs
 # without a plate picture (drawn from their meshes).
 RENDERED = ("stl", "gcode", "sliced3mf", "project3mf")
+
+
+def unchanged(request: Request, response: Response) -> Response:
+    """Answer "304 not modified" when the browser already holds this version, so
+    a revisit doesn't send the file again."""
+    etag = response.headers.get("etag")
+    sent = request.headers.get("if-none-match", "")
+    # The front door's compression marks tags as weak (W/"...").
+    if etag and etag in [t.strip().removeprefix("W/") for t in sent.split(",")]:
+        keep = {k: v for k, v in response.headers.items() if k in ("etag", "cache-control", "last-modified")}
+        return Response(status_code=304, headers=keep)
+    return response
 
 
 BUILD_ID = f"{time.time():.0f}"
@@ -173,6 +186,21 @@ def create_app(
     except (OSError, ValueError):
         pass
     stop = threading.Event()
+    previews = Previews(settings.data / "previews")
+
+    def warm_previews():
+        """Make the small copies ahead of time, so the first visit is quick too."""
+        files = scanner.library.files
+        previews.prune(files)
+        for f in list(files.values()):
+            if stop.is_set():
+                return
+            if f.kind != "image":
+                continue
+            try:
+                previews.get(f.id, settings.library / f.relpath, CARD)
+            except OSError:
+                continue  # removed since the scan
 
     def scan_and_tidy():
         lib = scanner.scan()
@@ -181,8 +209,10 @@ def create_app(
 
     def loop():
         scan_and_tidy()
+        warm_previews()
         while settings.scan_interval > 0 and not stop.wait(settings.scan_interval):
             scan_and_tidy()
+            warm_previews()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -215,6 +245,8 @@ def create_app(
         path = request.url.path
         if path.startswith("/static/") and not path.startswith("/static/vendor/"):
             response.headers["Cache-Control"] = "no-cache"
+        elif path.startswith("/static/vendor/"):
+            response.headers["Cache-Control"] = "public, max-age=604800"
         return response
 
     # ------------------------------------------------------------ auth
@@ -876,7 +908,7 @@ def create_app(
         return hit
 
     @app.get("/api/files/{file_id}/raw")
-    def raw(file_id: str, download: bool = False):
+    def raw(request: Request, file_id: str, download: bool = False):
         f, path = resolve(file_id)
         media = {
             "stl": "model/stl",
@@ -885,13 +917,14 @@ def create_app(
             "gcode": "text/x-gcode",
             "scad": "text/plain; charset=utf-8",
         }.get(f.kind)
-        return FileResponse(
+        return unchanged(request, FileResponse(
             path,
             media_type=media,
             headers={"Cache-Control": "private, no-cache"},
             filename=f.name,
             content_disposition_type="attachment" if download else "inline",
-        )
+            stat_result=path.stat(),
+        ))
 
     @app.post("/api/files/{file_id}/link")
     def make_link(file_id: str):
@@ -1064,7 +1097,7 @@ def create_app(
         return get_prefs()
 
     @app.get("/api/files/{file_id}/toolpath")
-    def toolpath_bin(file_id: str, plate: int = 1, detail: bool = False):
+    def toolpath_bin(request: Request, file_id: str, plate: int = 1, detail: bool = False):
         """Extrusion lines of a sliced file, for the print dialog's plate preview."""
         f, path = resolve(file_id)
         if f.kind not in ("gcode", "sliced3mf"):
@@ -1087,29 +1120,48 @@ def create_app(
             cache.write_bytes(data)
         # Re-slicing replaces the file under the same id, so the browser must
         # check back (it gets a quick 304 when nothing changed).
-        return FileResponse(cache, media_type="application/octet-stream",
-                            headers={"Cache-Control": "private, no-cache"})
+        # Its own media type, so the front door knows it compresses well.
+        return unchanged(request, FileResponse(cache, media_type="application/x-toolpath",
+                                               headers={"Cache-Control": "private, no-cache"},
+                                               stat_result=cache.stat()))
 
     @app.get("/api/files/{file_id}/thumb")
-    def thumb(file_id: str, plate: int = 1):
+    def thumb(request: Request, file_id: str, plate: int = 1, w: int = 0, v: str = ""):
+        """A file's picture. ``w`` asks for a small copy about that many pixels
+        across; ``v`` (the file's version) lets the browser keep it for good."""
         f, path = resolve(file_id)
-        headers = {"Cache-Control": "private, max-age=86400"}
+        current = v and v == f.version
+        headers = {"Cache-Control": "private, max-age=31536000, immutable" if current else "private, max-age=86400"}
+        recheck = {"Cache-Control": "private, no-cache"}
+
+        def small(source: Path, headers: dict, load=None):
+            copy = previews.get(f.id, source, snap(w), plate, load) if w > 0 else None
+            return copy and unchanged(request, FileResponse(
+                copy, media_type="image/webp", headers=headers, stat_result=copy.stat()))
+
         if f.kind in ("sliced3mf", "project3mf"):
+            hit = small(path, headers, lambda: formats.read_3mf_thumbnail(path, plate))
+            if hit:
+                return hit
             data = formats.read_3mf_thumbnail(path, plate)
             if data:
                 return Response(data, media_type="image/png", headers=headers)
         elif f.kind == "gcode":
-            hit = formats.read_gcode_thumbnail(path)
+            hit = small(path, headers, lambda: (formats.read_gcode_thumbnail(path) or (b"",))[0])
             if hit:
-                return Response(hit[0], media_type=hit[1], headers=headers)
+                return hit
+            embedded = formats.read_gcode_thumbnail(path)
+            if embedded:
+                return Response(embedded[0], media_type=embedded[1], headers=headers)
         elif f.kind == "image":
-            return FileResponse(path, headers=headers)
+            return small(path, headers) or unchanged(
+                request, FileResponse(path, headers=headers, stat_result=path.stat()))
         if f.kind in RENDERED:
             cached = render_path(f, plate)
             if cached.is_file():
-                # Revalidate: the file can be replaced under the same id.
-                return FileResponse(cached, media_type="image/png",
-                                    headers={"Cache-Control": "private, no-cache"})
+                # Revalidate: the picture can be redrawn under the same id.
+                return unchanged(request, FileResponse(cached, media_type="image/png", headers=recheck,
+                                                       stat_result=cached.stat()))
         raise HTTPException(404, "No thumbnail")
 
     def render_path(f, plate: int = 1) -> Path:
@@ -1136,7 +1188,7 @@ def create_app(
 
     # ------------------------------------------------------------ printers
     app.include_router(printers_router(hub, resolve, on_start=history.record_start))
-    app.include_router(history_router(history))
+    app.include_router(history_router(history, previews))
 
     # ------------------------------------------------------------ spools and cost
     from .printers import api as printers_api

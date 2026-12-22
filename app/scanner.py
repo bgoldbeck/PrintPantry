@@ -61,6 +61,11 @@ class LibFile:
     info: formats.FileInfo | None = None
     printer: str = ""  # PrinterProfile.id, for sliced files
 
+    @property
+    def version(self) -> str:
+        """Changes when the file is replaced, so browsers drop the old picture."""
+        return f"{int(self.mtime)}-{self.size}"
+
     def to_json(self) -> dict:
         data = {
             "id": self.id,
@@ -68,6 +73,7 @@ class LibFile:
             "name": self.name,
             "size": self.size,
             "mtime": self.mtime,
+            "v": self.version,
             "kind": self.kind,
             "printer": self.printer,
         }
@@ -108,14 +114,13 @@ class Model:
     def cover(self) -> dict | None:
         """Best picture for a card: photo, then plate thumbnail, then STL render."""
         for f in self.by_kind("image"):
-            return {"type": "image", "file": f.id}
+            return {"type": "image", "file": f.id, "v": f.version}
         for f in self.by_kind("sliced3mf", "project3mf", "gcode"):
             if f.info and any(p.has_thumbnail for p in f.info.plates):
                 plate = next(p.index for p in f.info.plates if p.has_thumbnail)
-                return {"type": "plate", "file": f.id, "plate": plate}
+                return {"type": "plate", "file": f.id, "plate": plate, "v": f.version}
         for f in self.by_kind("stl"):
-            # v changes when the STL is replaced, so browsers drop the old picture.
-            return {"type": "stl", "file": f.id, "v": f"{int(f.mtime)}-{f.size}"}
+            return {"type": "stl", "file": f.id, "v": f.version}
         return None
 
     def summary(self) -> dict:

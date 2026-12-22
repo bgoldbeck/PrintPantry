@@ -166,7 +166,7 @@ Print Pantry password. Uploads are limited to 256 MB.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PP_LIBRARY` | `/library` | folder to scan |
-| `PP_DATA` | `/data` | database and preview cache |
+| `PP_DATA` | `/data` | database and preview cache (small copies of photos live in `previews`; safe to delete) |
 | `PP_PASSWORD` | empty | set to require a login |
 | `PP_SCAN_INTERVAL` | `300` | seconds between rescans (0 = startup and button only) |
 | `PP_PORT` | `8484` | HTTP port |

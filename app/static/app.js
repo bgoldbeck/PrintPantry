@@ -86,14 +86,18 @@ async function refreshLibrary() {
 }
 
 // ---------------------------------------------------------------- cards
+// Address of a file's picture as a small copy (w pixels across); the full-size
+// picture stays behind links to fileUrl(). v lets the browser keep the copy.
+const CARD_PX = 480;
+const thumbUrl = (id, { v = "", plate = 0, w = CARD_PX } = {}) =>
+  `/api/files/${id}/thumb?w=${w}${plate ? `&plate=${plate}` : ""}${v ? `&v=${v}` : ""}`;
 function coverHtml(m) {
   const c = m.cover;
   if (c && (c.type === "image" || c.type === "plate")) {
-    const q = c.type === "plate" ? `?plate=${c.plate}` : "";
-    return `<img loading="lazy" alt="" src="/api/files/${c.file}/thumb${q}">`;
+    return `<img loading="lazy" alt="" src="${thumbUrl(c.file, c)}">`;
   }
   if (c && c.type === "stl") {
-    return `<img loading="lazy" alt="" data-stl="${c.file}" data-v="${esc(c.v || "")}" src="/api/files/${c.file}/thumb${c.v ? `?v=${c.v}` : ""}">`;
+    return `<img loading="lazy" alt="" data-stl="${c.file}" data-v="${esc(c.v || "")}" src="${thumbUrl(c.file, c)}">`;
   }
   return `<span class="ph">${icon("cuboid")}</span>`;
 }
@@ -444,11 +448,10 @@ const sourceName = (name) => name.replace(/(\.gcode)?(\.3mf)?$/i, "").replace(/_
 // from the toolpath in the browser and stored on the NAS.
 function plateThumb(f, p, fallback = "") {
   const cols = Object.fromEntries((p.filaments || []).map((fl) => [fl.slot - 1, fl.color || "#e9a23b"]));
-  const ver = `${Math.round(f.mtime || 0)}-${f.size || 0}`;
   return p.has_thumbnail
-    ? `<img loading="lazy" alt="" src="/api/files/${f.id}/thumb?plate=${p.index}">`
+    ? `<img loading="lazy" alt="" src="${thumbUrl(f.id, { v: f.v, plate: p.index })}">`
     : ["gcode", "sliced3mf"].includes(f.kind)
-      ? `<img loading="lazy" alt="" data-toolpath="${f.id}" data-plate="${p.index}" data-cols="${esc(JSON.stringify(cols))}" src="/api/files/${f.id}/thumb?plate=${p.index}&v=${ver}">`
+      ? `<img loading="lazy" alt="" data-toolpath="${f.id}" data-plate="${p.index}" data-cols="${esc(JSON.stringify(cols))}" src="${thumbUrl(f.id, { v: f.v, plate: p.index })}">`
       : fallback;
 }
 
@@ -595,8 +598,7 @@ function pickTileThumb(f) {
   const p = plates.find((x) => x.has_thumbnail) || (["gcode", "sliced3mf"].includes(f.kind) ? plates[0] : null);
   if (p) return plateThumb(f, p);
   if (f.kind === "project3mf") {
-    const ver = `${Math.round(f.mtime || 0)}-${f.size || 0}`;
-    return `<img loading="lazy" alt="" data-mesh="${f.id}" src="/api/files/${f.id}/thumb?plate=1&v=${ver}">`;
+    return `<img loading="lazy" alt="" data-mesh="${f.id}" src="${thumbUrl(f.id, { v: f.v, plate: 1 })}">`;
   }
   return `<span class="ph">${icon("cuboid")}</span>`;
 }
@@ -836,7 +838,7 @@ async function modelPage(id) {
           : "Slice the model and save"} the <code>.gcode.3mf</code> (P1S) or <code>.gcode</code> (U1) into this model's folder.</p></section>`}
         <section class="panel" id="history" hidden></section>
         ${images.length ? `<section class="panel"><h2>Pictures</h2><div class="gallery">${images.map((f) =>
-          `<a href="${fileUrl(f.id)}" target="_blank" rel="noopener"><img loading="lazy" alt="${esc(f.name)}" src="${fileUrl(f.id)}"></a>`).join("")}</div></section>` : ""}
+          `<a href="${fileUrl(f.id)}" target="_blank" rel="noopener"><img loading="lazy" alt="${esc(f.name)}" src="${thumbUrl(f.id, f)}"></a>`).join("")}</div></section>` : ""}
       </div>
     </div>`;
 
@@ -1104,7 +1106,7 @@ async function modelPage(id) {
   const holder = document.getElementById("viewer");
   if (!stls.length) {
     const pic = m.cover && m.cover.type !== "stl"
-      ? `<img class="preview-img" alt="" src="/api/files/${m.cover.file}/thumb${m.cover.plate ? `?plate=${m.cover.plate}` : ""}">`
+      ? `<img class="preview-img" alt="" src="${thumbUrl(m.cover.file, { ...m.cover, w: 1280 })}">`
       : `<div class="loading">${parametric.length ? "Press Customize to make an STL" : "No STL in this model"}</div>`;
     holder.innerHTML = pic;
     return;

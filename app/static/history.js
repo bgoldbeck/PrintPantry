@@ -36,11 +36,11 @@ const fmtCost = (c) => (c == null ? "" : `$${c.toFixed(2)}`);
 const stem = (f) => String(f || "").replace(/\.(gcode|bgcode|gcode\.3mf|3mf)$/i, "");
 
 function picture(p, ctx) {
-  if (p.photo_url) return `<img loading="lazy" alt="" src="${p.photo_url}">`;
-  if (p.file_id) return `<img loading="lazy" alt="" src="/api/files/${p.file_id}/thumb" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph'}))">`;
+  if (p.photo_url) return `<img loading="lazy" alt="" src="${p.photo_url}&w=480">`;
+  if (p.file_id) return `<img loading="lazy" alt="" src="/api/files/${p.file_id}/thumb?w=480" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph'}))">`;
   const m = p.model_id && ctx.model?.(p.model_id);
   if (m?.cover && m.cover.type !== "stl") {
-    const q = m.cover.plate ? `?plate=${m.cover.plate}` : "";
+    const q = `?w=480${m.cover.plate ? `&plate=${m.cover.plate}` : ""}${m.cover.v ? `&v=${m.cover.v}` : ""}`;
     return `<img loading="lazy" alt="" src="/api/files/${m.cover.file}/thumb${q}">`;
   }
   return `<span class="ph"></span>`;
@@ -103,7 +103,7 @@ export function editPrint(p, ctx, onSaved) {
     dlg.innerHTML = `<h2>${esc(stem(p.file) || "Print")}</h2>
       <p class="sub" style="margin-bottom:12px">${esc(fmtWhen(p.started))} · ${esc(p.printer.toUpperCase())}
         ${p.duration ? ` · ${esc(fmtDur(p.duration))}` : ""}${p.printer_status ? ` · printer said “${esc(p.printer_status)}”` : ""}</p>
-      ${p.photo_url ? `<a href="${p.photo_url}" target="_blank" rel="noopener"><img class="print-photo" alt="Picture of the print" src="${p.photo_url}"></a>` : ""}
+      ${p.photo_url ? `<a href="${p.photo_url}" target="_blank" rel="noopener"><img class="print-photo" alt="Picture of the print" src="${p.photo_url}&w=1280"></a>` : ""}
       <div class="dialog-row"><button type="button" class="small ghost" data-upload>Add a picture</button>
         ${canCam ? `<button type="button" class="small ghost" data-snap>Take one with the printer camera</button>` : ""}
         <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden></div>

@@ -35,6 +35,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .printers.base import BUSY_STATES
+from .previews import snap
 from .scanner import group_key
 
 log = logging.getLogger("printpantry.history")
@@ -654,7 +655,7 @@ class History:
         self._stop.set()
 
 
-def make_router(history: History) -> APIRouter:
+def make_router(history: History, previews=None) -> APIRouter:
     router = APIRouter(prefix="/api/history")
 
     def one(print_id: int) -> dict:
@@ -690,13 +691,15 @@ def make_router(history: History) -> APIRouter:
             raise HTTPException(400, str(exc)) from exc
 
     @router.get("/{print_id}/photo")
-    def photo(print_id: int):
+    def photo(print_id: int, w: int = 0):
         row = one(print_id)
         if not row.get("photo"):
             raise HTTPException(404, "No picture")
         path = history.folder / row["photo"]
         if not path.is_file():
             raise HTTPException(404, "No picture")
+        if w > 0 and previews:
+            path = previews.get(f"h{print_id}", path, snap(w)) or path
         return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000"})
 
     @router.put("/{print_id}/photo")
