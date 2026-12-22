@@ -105,6 +105,9 @@ export function printerState(p) {
   const temps = st.temps || [];
   const send = p.sending;
   if (send?.state === "slicing") return { key: "sending", kind: "busy", label: "Slicing…", free: false, detail: `${send.file}: prints when sliced` };
+  if (send?.state === "sending" && ["cancelling", "stopping"].includes(send.stage)) {
+    return { key: "cancelling", kind: "busy", label: "Cancelling…", free: false, detail: send.file };
+  }
   if (send?.state === "sending") return { key: "sending", kind: "busy", label: "Sending…", free: false, detail: send.file };
   if (p.cancel?.state === "stopping") return { key: "cancelling", kind: "busy", label: "Cancelling…", free: false, detail: st.file };
   if (p.cancel?.state === "stuck") return { key: "cancelling", kind: "warn", label: "Cancel not confirmed", free: false, detail: "Still printing after Cancel. Check the printer screen." };
@@ -643,7 +646,7 @@ function cancelHtml(p, local) {
 
 // A print sent in the background (or waiting for its slice): what it's doing,
 // or why it didn't start.
-function sendHtml(p) {
+export function sendHtml(p) {
   const s = p.sending;
   if (!s) return "";
   const secs = (n) => (n >= 60 ? `${Math.floor(n / 60)} min ${n % 60} s` : `${n} s`);
@@ -651,9 +654,26 @@ function sendHtml(p) {
     return `<div class="notice busy small-notice" role="status"><span class="spinner"></span><b>Slicing ${esc(s.file)}</b>
       (${secs(s.age)}). It will be sent to ${esc(p.name)} when it's done.</div>`;
   }
+  if (s.state === "sending" && s.stage === "cancelling") {
+    return `<div class="notice busy small-notice" role="status"><span class="spinner"></span><b>Cancelling.</b>
+      ${esc(s.file)} won't print. Stopping the upload…</div>`;
+  }
+  if (s.state === "sending" && s.stage === "stopping") {
+    return `<div class="notice busy small-notice" role="status"><span class="spinner"></span><b>Stopping ${esc(s.file)}.</b>
+      The upload had just finished and ${esc(p.name)} was already told to start, so it's being told to stop…</div>`;
+  }
   if (s.state === "sending") {
-    return `<div class="notice busy small-notice" role="status"><span class="spinner"></span><b>Sending ${esc(s.file)}</b>
-      to ${esc(p.name)} (${secs(s.age)})…</div>`;
+    const what = ["starting", "started"].includes(s.stage) ? "Starting" : "Sending";
+    return `<div class="notice busy small-notice send-notice" role="status"><span class="spinner"></span><span><b>${what} ${esc(s.file)}</b>
+      ${what === "Starting" ? "on" : "to"} ${esc(p.name)} (${secs(s.age)})…</span>
+      <button type="button" class="small danger" data-cancel-send title="Stop sending; the print won't run">Cancel</button></div>`;
+  }
+  if (s.state === "cancelled") {
+    return `<div class="notice ${s.message ? "warn" : "ok"} small-notice" role="status">✓ Cancelled. ${esc(s.file)} was not started.${s.message ? ` ${esc(s.message)}` : ""}</div>`;
+  }
+  if (s.state === "stopped") return "";  // the "Print cancelled" notice follows it from here
+  if (s.state === "not_stopped") {
+    return `<div class="notice error small-notice" role="alert"><b>${esc(s.file)} may still print.</b> ${esc(s.message)}</div>`;
   }
   if (s.state === "sent") return `<div class="notice ok small-notice" role="status">✓ ${esc(s.file)} sent. ${esc(p.name)} is starting it.</div>`;
   if (s.state === "failed") {
@@ -864,6 +884,19 @@ export async function printersPage(view) {
       } catch (err) {
         abort.disabled = false;
         alert(err.message);
+      }
+      return;
+    }
+    const stopSend = e.target.closest("[data-cancel-send]");
+    if (stopSend) {
+      const id = stopSend.closest(".printer-card").dataset.id;
+      stopSend.disabled = true;
+      try {
+        paint(await api(`/api/printers/${id}/send/cancel`, { method: "POST" }));
+      } catch (err) {
+        stopSend.disabled = false;
+        alert(err.message);
+        try { paint(await api(`/api/printers/${id}`)); } catch { /* the next poll repaints */ }
       }
       return;
     }

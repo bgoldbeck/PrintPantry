@@ -32,7 +32,7 @@ import zipfile
 from pathlib import Path
 
 from . import errors
-from .base import IDLE_STATES, Calibration, Printer, PrinterError, Setting, Status, Temp, Toolhead
+from .base import IDLE_STATES, Calibration, Printer, PrinterError, Send, SendCancelled, Setting, Status, Temp, Toolhead
 
 log = logging.getLogger("printpantry.bambu")
 
@@ -850,7 +850,9 @@ class BambuPrinter(Printer):
             return self._snap
 
     # ------------------------------------------------------------ printing
-    def start_print(self, path: Path, name: str, tool_map: dict[int, int] | None = None) -> str:
+    def start_print(self, path: Path, name: str, tool_map: dict[int, int] | None = None,
+                    send: Send | None = None) -> str:
+        send = send or Send()
         if not name.lower().endswith(".gcode.3mf"):
             raise PrinterError("The P1S prints sliced .gcode.3mf files; slice it for the P1S first")
         st = self.refresh()
@@ -861,20 +863,15 @@ class BambuPrinter(Printer):
         plate = plate_gcode(path)
         md5 = hashlib.md5(path.read_bytes()).hexdigest()
         remote = name
-        ftp = self._ftp()
+        send.check()
         try:
-            with path.open("rb") as fh:
-                ftp.store(remote, fh)
-        except ftplib.all_errors as exc:
-            raise PrinterError(f"Couldn't copy the file to the printer's SD card: {exc}") from exc
-        finally:
-            try:
-                ftp.quit()
-            except Exception:  # noqa: BLE001
-                pass
-        st = self.refresh()
-        if st.state not in IDLE_STATES:
-            raise PrinterError(f"File uploaded, but {self.profile.name} is now {st.state}, so it wasn't started")
+            self._upload(path, remote, send)
+            st = self.refresh()
+            if st.state not in IDLE_STATES:
+                raise PrinterError(f"File uploaded, but {self.profile.name} is now {st.state}, so it wasn't started")
+        except SendCancelled:
+            self._drop_upload(remote, send)
+            raise
         mapping, use_ams = ams_mapping(tool_map or {})
         cmd = {
             "param": plate,
@@ -896,14 +893,52 @@ class BambuPrinter(Printer):
         }
         if use_ams:
             cmd["ams_mapping"] = mapping
+        try:
+            send.commit()
+        except SendCancelled:
+            self._drop_upload(remote, send)
+            raise
         log.info("%s: project_file %s plate %s ams %s", self.profile.name, remote, plate, mapping or "off")
         self._print_cmd("project_file", **cmd)
         self._wait_started()
+        send.started()
         try:
             self.forget_old_uploads(remote)
         except Exception as exc:  # noqa: BLE001 - the print started; cleanup can wait
             log.warning("couldn't clean up old uploads on %s: %s", self.profile.name, exc)
         return remote
+
+    def _upload(self, path: Path, remote: str, send: Send) -> None:
+        ftp = self._ftp()
+        try:
+            with path.open("rb") as fh:
+                ftp.store(remote, send.reader(fh))
+        except ftplib.all_errors as exc:
+            send.check()  # cancelled while the connection was failing: that's a cancel
+            raise PrinterError(f"Couldn't copy the file to the printer's SD card: {exc}") from exc
+        finally:
+            try:
+                ftp.quit()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _drop_upload(self, remote: str, send: Send) -> None:
+        """Take a cancelled upload off the SD card: the printer keeps whatever part
+        arrived, and it would show up there as a broken file."""
+        try:
+            ftp = self._ftp()
+            try:
+                ftp.delete(remote)
+            finally:
+                try:
+                    ftp.quit()
+                except Exception:  # noqa: BLE001
+                    pass
+        except ftplib.all_errors as exc:
+            if str(exc).startswith("550"):  # nothing there
+                return
+            send.leftover = remote
+            log.warning("couldn't delete cancelled %s from %s: %s", remote, self.profile.name, exc)
 
     def _wait_started(self, timeout: float = 20.0) -> None:
         """Wait for the printer to leave idle, or report why it refused."""

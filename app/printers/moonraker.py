@@ -26,7 +26,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from . import errors
-from .base import IDLE_STATES, Calibration, Printer, PrinterError, Setting, Status, Temp, Toolhead
+from .base import IDLE_STATES, Calibration, Printer, PrinterError, Send, SendCancelled, Setting, Status, Temp, Toolhead
 
 log = logging.getLogger("printpantry.moonraker")
 
@@ -355,17 +355,20 @@ class MoonrakerPrinter(Printer):
             return self._snap
 
     # ------------------------------------------------------------ printing
-    def start_print(self, path: Path, name: str, tool_map: dict[int, int] | None = None) -> str:
+    def start_print(self, path: Path, name: str, tool_map: dict[int, int] | None = None,
+                    send: Send | None = None) -> str:
+        send = send or Send()
         st = self.refresh()
         if not st.online:
             raise PrinterError(f"{self.profile.name} is offline: {st.message or 'no answer'}")
         if st.state not in IDLE_STATES:
             raise PrinterError(f"{self.profile.name} is {st.state}, not ready for a new print")
         with path.open("rb") as fh:
+            # A cancel breaks the upload off; Moonraker throws away half a file by itself.
             res = self._post(
                 "/server/files/upload",
                 timeout=600.0,
-                files={"file": (name, fh, "application/octet-stream")},
+                files={"file": (name, send.reader(fh), "application/octet-stream")},
                 data={"root": "gcodes", "print": "false"},
             ) or {}
         remote = (res.get("item") or {}).get("path") or name
@@ -373,16 +376,34 @@ class MoonrakerPrinter(Printer):
         st = self.refresh()
         if st.state not in IDLE_STATES:
             raise PrinterError(f"File uploaded, but {self.profile.name} is now {st.state}, so it wasn't started")
+        try:
+            send.commit()
+        except SendCancelled:
+            self._drop_upload(remote, send)
+            raise
         if tool_map:
             self._start_mapped(remote, tool_map)
         else:
             self._post("/printer/print/start", params={"filename": remote})
         self.refresh()
+        send.started()
         try:
             self.forget_old_uploads(remote)
         except Exception as exc:  # noqa: BLE001 - the print started; cleanup can wait
             log.warning("couldn't clean up old uploads on %s: %s", self.profile.name, exc)
         return remote
+
+    def _drop_upload(self, remote: str, send: Send) -> None:
+        """Delete a file that finished uploading just before the cancel."""
+        try:
+            r = self.http.delete(f"/server/files/gcodes/{quote(remote)}")
+            if r.status_code in (200, 404):
+                return
+            why = _error_text(r)
+        except httpx.HTTPError as exc:
+            why = str(exc)
+        send.leftover = remote
+        log.warning("couldn't delete cancelled %s from %s: %s", remote, self.profile.name, why)
 
     # ------------------------------------------------------------ job history
     def job_history(self, limit: int = 50) -> list[dict]:

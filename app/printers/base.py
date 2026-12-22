@@ -27,6 +27,90 @@ class PrinterError(Exception):
     """A printer refused or couldn't be reached. The message is shown to the user."""
 
 
+class SendCancelled(PrinterError):
+    """The user cancelled while the file was being sent; the print was never started."""
+
+
+class _Reader:
+    """The file being uploaded; reading stops as soon as the send is cancelled."""
+
+    def __init__(self, fh, send: "Send"):
+        self._fh, self._send = fh, send
+
+    def read(self, *args):
+        self._send.check()
+        return self._fh.read(*args)
+
+    def __getattr__(self, name):
+        return getattr(self._fh, name)
+
+
+class Send:
+    """One print being sent, and the switch that cancels it. ``commit`` is called
+    right before the start command: either the cancel came first and the print
+    never starts, or the start did and the print is stopped once it is running.
+
+    stage: sending -> starting -> started -> done, or cancelling (the upload is
+    being dropped) / stopping (already started; ``on_stop`` stops the print)."""
+
+    def __init__(self, on_stop=None):
+        self._lock = threading.Lock()
+        self._on_stop = on_stop  # returns True once the running print was told to stop
+        self.stage = "sending"
+        self.leftover = ""  # a cancelled file that couldn't be removed from the printer
+        self.stop_tried = False
+        self.stop_sure = False
+        self.stop_error = ""
+
+    def cancel(self) -> str | None:
+        """Ask for a cancel; returns the new stage, or None when the send is over."""
+        with self._lock:
+            if self.stage == "done":
+                return None
+            if self.stage == "sending":
+                self.stage = "cancelling"
+            elif self.stage in ("starting", "started"):
+                self.stage = "stopping"
+            return self.stage
+
+    def check(self) -> None:
+        if self.stage == "cancelling":
+            raise SendCancelled("Cancelled")
+
+    def reader(self, fh) -> _Reader:
+        return _Reader(fh, self)
+
+    def commit(self) -> None:
+        """Last chance to cancel: past this the start command goes out."""
+        with self._lock:
+            self.check()
+            self.stage = "starting"
+
+    def started(self) -> None:
+        """The start command was taken. Stops the print now if that was asked for."""
+        with self._lock:
+            if self.stage == "starting":
+                self.stage = "started"
+        self._stop_if_asked()
+
+    def finish(self) -> None:
+        """The send is over; a cancel from here on is refused."""
+        with self._lock:
+            if self.stage != "stopping":
+                self.stage = "done"
+        self._stop_if_asked()
+        self.stage = "done"
+
+    def _stop_if_asked(self) -> None:
+        if self.stage != "stopping" or self.stop_tried:
+            return
+        self.stop_tried = True
+        try:
+            self.stop_sure = bool(self._on_stop and self._on_stop())
+        except Exception as exc:  # noqa: BLE001 - shown on the printer card
+            self.stop_error = str(exc) or type(exc).__name__
+
+
 @dataclass
 class Temp:
     name: str
@@ -197,8 +281,10 @@ class Printer:
         self.cancel_sent: float | None = None
         self.cancel_stopped = False
         # The print being sent (or last sent) in the background:
-        # {state: sending|sent|failed, file, file_id, started, finished, message}.
+        # {state: sending|sent|failed|cancelled|stopped|not_stopped, file, file_id,
+        # started, finished, message}. ``send`` is the switch that cancels it.
         self.sending: dict | None = None
+        self.send: Send | None = None
         self.cancel_done_at = 0.0
 
     # -- lifecycle
@@ -348,8 +434,10 @@ class Printer:
         """Latest camera JPEG and the time it was taken (None if unknown)."""
         raise PrinterError("This printer has no camera support yet")
 
-    def start_print(self, path: Path, name: str, tool_map: dict[int, int] | None = None) -> str | None:
-        """Send and start a file; returns the name it got on the printer."""
+    def start_print(self, path: Path, name: str, tool_map: dict[int, int] | None = None,
+                    send: Send | None = None) -> str | None:
+        """Send and start a file; returns the name it got on the printer.
+        Raises SendCancelled when ``send`` was cancelled before the start."""
         raise PrinterError("Starting prints isn't supported on this printer yet")
 
     def action(self, name: str) -> None:
@@ -484,11 +572,13 @@ class Printer:
         if not s:
             return None
         now = time.time()
-        if s["state"] == "sent" and now - s.get("finished", now) > SENT_SHOWN:
+        good = s["state"] in ("sent", "cancelled", "stopped") and not s.get("message")
+        if s["state"] not in ("slicing", "sending") and now - s.get("finished", now) > (SENT_SHOWN if good else 1800):
             return None
-        if s["state"] == "failed" and now - s.get("finished", now) > 1800:
-            return None
-        return {**s, "age": round(now - s["started"])}
+        info = {**s, "age": round(now - s["started"])}
+        if s["state"] == "sending" and self.send:
+            info["stage"] = self.send.stage
+        return info
 
     def to_json(self) -> dict:
         p = self.profile

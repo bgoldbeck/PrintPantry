@@ -14,13 +14,17 @@ from fastapi.responses import Response
 from pydantic import BaseModel, StrictBool, StrictInt
 
 from . import IDLE_STATES, PrinterError, PrinterHub
-from .base import shown_heads
+from .base import BUSY_STATES, Send, SendCancelled, shown_heads
 
 log = logging.getLogger("printpantry.printers")
 
 # Extra print-dialog checks, e.g. "is there enough filament on the spool".
 # Each is fn(printer_id, tools_rows) -> list of warnings; it may add keys to rows.
 EXTRA_CHECKS: list = []
+
+# Cancelled right after the start command: how long to wait for the print to show
+# up before sending the stop anyway (a stop before that can be ignored).
+STOP_WAIT = 20.0
 
 
 class MaintenanceRequest(BaseModel):
@@ -198,6 +202,23 @@ class SendRefused(Exception):
         self.code = code
 
 
+def stop_started(p) -> bool:
+    """Stop a print whose start command had already gone out when the user
+    cancelled. True when the printer was seen running it, so the stop counts."""
+    end = time.monotonic() + STOP_WAIT
+    while p.refresh().state not in BUSY_STATES and time.monotonic() < end:
+        time.sleep(1.0)
+    running = p.status.state in BUSY_STATES
+    if running:  # the card follows this until the printer reports it has stopped
+        p.cancel_sent, p.cancel_stopped = time.time(), False
+    try:
+        p.action("cancel")
+    except Exception:
+        p.cancel_sent = None
+        raise
+    return running
+
+
 def send_print(hub: PrinterHub, p, f, path, tool_map=None, accept_warnings=False, on_start=None,
                background=False) -> dict:
     """Check a print, then upload and start it. With ``background`` the upload
@@ -217,23 +238,53 @@ def send_print(hub: PrinterHub, p, f, path, tool_map=None, accept_warnings=False
     except BaseException:
         lock.release()
         raise
+    send = p.send = Send(on_stop=lambda: stop_started(p))
     p.sending = {"state": "sending", "file": f.name, "file_id": f.id, "started": time.time(), "message": ""}
+
+    def ended(state: str, message: str = "") -> None:
+        p.sending = {**p.sending, "state": state, "finished": time.time(), "message": message}
+
+    def stop_result() -> None:
+        name = p.profile.name
+        log.info("cancelled %s on %s after its start: %s", f.relpath, p.profile.id,
+                 send.stop_error or ("stop sent" if send.stop_sure else "stop sent, never seen running"))
+        if send.stop_error:
+            ended("not_stopped", f"{name} had already been told to start, and the stop didn't go through: {send.stop_error}")
+        elif not send.stop_sure:
+            ended("not_stopped", f"{name} had already been told to start. A stop was sent, but {name} "
+                                 "never said it was printing. Check the printer.")
+        else:
+            ended("stopped")
 
     def run():
         try:
             log.info("starting %s on %s", f.relpath, p.profile.id)
             p.cancel_sent = None  # a new print: forget any earlier "Cancelling..."
-            remote = p.start_print(path, f.name, tool_map=pre["tool_map"])
-            p.sending = {**p.sending, "state": "sent", "finished": time.time()}
+            remote = p.start_print(path, f.name, tool_map=pre["tool_map"], send=send)
+            send.finish()
+            if send.stop_tried:
+                stop_result()
+            else:
+                ended("sent")
             if on_start:
                 try:
                     on_start(p.profile.id, f, remote, pre["tool_map"])
                 except Exception:  # noqa: BLE001 - the print is running; history is secondary
                     log.exception("couldn't record the print start")
         except Exception as exc:  # noqa: BLE001 - shown on the printer card
+            if isinstance(exc, SendCancelled) or send.stage == "cancelling":
+                log.info("cancelled sending %s to %s", f.relpath, p.profile.id)
+                ended("cancelled", f"{send.leftover} is still in the printer's storage; delete it there."
+                      if send.leftover else "")
+                return
             if not isinstance(exc, PrinterError):
                 log.exception("sending %s to %s failed", f.relpath, p.profile.id)
-            p.sending = {**p.sending, "state": "failed", "finished": time.time(), "message": str(exc) or type(exc).__name__}
+            # The start failed, but the user also asked to stop: make sure it isn't running after all.
+            if send.stage == "stopping" and (send.stop_tried or p.refresh().state in BUSY_STATES):
+                send.finish()
+                stop_result()
+                return
+            ended("failed", str(exc) or type(exc).__name__)
             if not background:
                 raise
         finally:
@@ -246,7 +297,7 @@ def send_print(hub: PrinterHub, p, f, path, tool_map=None, accept_warnings=False
         run()
     except PrinterError as exc:
         raise SendRefused(502, str(exc)) from exc
-    return {"ok": True, "printer": p.to_json()}
+    return {"ok": p.sending["state"] == "sent", "printer": p.to_json()}
 
 
 def make_router(hub: PrinterHub, resolve, on_start=None) -> APIRouter:
@@ -308,6 +359,20 @@ def make_router(hub: PrinterHub, resolve, on_start=None) -> APIRouter:
             return send_print(hub, p, f, path, req.tool_map, req.accept_warnings, on_start, req.background)
         except SendRefused as exc:
             raise HTTPException(exc.code, str(exc)) from None
+
+    @router.post("/{printer_id}/send/cancel")
+    def cancel_send(printer_id: str):
+        """Cancel the print being sent. The answer's ``sending.stage`` says whether
+        the upload is being dropped (cancelling) or the start had already gone out
+        and the print will be stopped (stopping)."""
+        p = get(printer_id)
+        s, send = p.sending, p.send
+        if s and s["state"] == "sending" and send and send.cancel():
+            return p.to_json()
+        if s and p.status.state in BUSY_STATES:
+            raise HTTPException(409, f"Too late to cancel the send: {s['file']} has already started. "
+                                     "Use Cancel print to stop it.")
+        raise HTTPException(409, f"Nothing is being sent to {p.profile.name} now")
 
     @router.put("/{printer_id}/toolheads/{index}/color")
     def set_color(printer_id: str, index: int, req: ColorRequest):
