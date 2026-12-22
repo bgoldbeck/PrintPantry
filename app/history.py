@@ -35,7 +35,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .printers.base import BUSY_STATES
-from .previews import snap
+from .previews import snap as preview_size
 from .scanner import group_key
 
 log = logging.getLogger("printpantry.history")
@@ -699,7 +699,7 @@ def make_router(history: History, previews=None) -> APIRouter:
         if not path.is_file():
             raise HTTPException(404, "No picture")
         if w > 0 and previews:
-            path = previews.get(f"h{print_id}", path, snap(w)) or path
+            path = previews.get(f"h{print_id}", path, preview_size(w)) or path
         return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000"})
 
     @router.put("/{print_id}/photo")

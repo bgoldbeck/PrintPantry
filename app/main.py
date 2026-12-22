@@ -1130,7 +1130,8 @@ def create_app(
         """A file's picture. ``w`` asks for a small copy about that many pixels
         across; ``v`` (the file's version) lets the browser keep it for good."""
         f, path = resolve(file_id)
-        current = v and v == f.version
+        st = path.stat()  # from disk: the index may not have seen a replaced file yet
+        current = v == f"{int(st.st_mtime)}-{st.st_size}"
         headers = {"Cache-Control": "private, max-age=31536000, immutable" if current else "private, max-age=86400"}
         recheck = {"Cache-Control": "private, no-cache"}
 

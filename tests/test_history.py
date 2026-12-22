@@ -205,3 +205,21 @@ def test_last_file_for_reprint(happ, hfake):
     assert last["file_id"] == f["id"] and last["name"] == f["name"] and last["model_id"] == m["id"]
     assert last["tool_map"]["0"] == 1
     assert happ.get("/api/history/last", params={"printer": "p1s"}).json() == {"last": None}
+
+
+def test_small_photo_copy_never_touches_the_camera(happ, hfake):
+    import io
+
+    from PIL import Image
+
+    hfake.jobs = [job("000001", "bin_2x1_U1_4color.gcode")]
+    happ.post("/api/history/sync")
+    pid = happ.get("/api/history").json()["prints"][0]["id"]
+    out = io.BytesIO()
+    Image.effect_noise((1600, 900), 60).convert("RGB").save(out, "JPEG", quality=95)
+    saved = happ.put(f"/api/history/{pid}/photo", content=out.getvalue()).json()["photo"]
+    for w in (pid, 480, 1280):
+        r = happ.get(f"/api/history/{pid}/photo", params={"w": w})
+        assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert happ.get(f"/api/history/{pid}").json()["photo"] == saved
+    assert happ.get(f"/api/history/{pid}/photo").content == out.getvalue()
