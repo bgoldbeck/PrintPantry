@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { groupStls, matchesPartQuery, naturalCompare, pickPieces, stlStem, stlSubdir } from "../app/static/parts.js";
+import { pickPreset } from "../app/static/presetnames.js";
 
 const file = (name, subdir = "") => ({
   id: name.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
@@ -150,4 +151,20 @@ test("pickPieces needs the whole name, and knows parts and copies", () => {
   assert.deepEqual(pickPieces(items, ["Strap.stl"]).missing, ["Strap.stl"]);
   assert.deepEqual(pickPieces(items, ["Sign.stl"]).off, ["o0", "o3"]);
   assert.deepEqual(pickPieces(items, ["Text.stl", "Clip.stl"]).off, ["o0", "o2"]);
+});
+
+test("pickPreset stays with the loaded material", () => {
+  const f = (name, type, user = false) => ({ name, type, user });
+  const u1 = [f("Fiberon PETG-ESD @Snapmaker U1", "PETG"), f("Panchroma CoPE @Snapmaker U1", "PLA"), f("PolyLite PETG @Snapmaker U1", "PETG"),
+    f("Snapmaker PETG @U1", "PETG"), f("Snapmaker PETG-CF @U1", "PETG-CF"), f("Snapmaker PLA @U1", "PLA")];
+  const hf = { type: "PETG HF", vendor: "Generic" };
+  assert.equal(pickPreset(u1, { ...hf, remembered: ["Panchroma CoPE @Snapmaker U1"] }), "Snapmaker PETG @U1");
+  assert.equal(pickPreset(u1, { ...hf, remembered: [undefined, "PolyLite PETG @Snapmaker U1"] }), "PolyLite PETG @Snapmaker U1");
+  assert.equal(pickPreset(u1, { type: "PETG-CF" }), "Snapmaker PETG-CF @U1");
+  assert.equal(pickPreset(u1, { type: "TPU" }), "");
+  assert.equal(pickPreset(u1, {}), "Snapmaker PLA @U1");
+  const p1s = [f("DeepLee PLA PLA+ @Bambu Lab P1S 0.4 nozzle", "PLA", true), f("Generic PETG", "PETG"), f("Generic PETG HF @BBL X1C", "PETG"), f("Generic PLA", "PLA")];
+  assert.equal(pickPreset(p1s, hf), "Generic PETG HF @BBL X1C");
+  assert.equal(pickPreset(p1s, { type: "PETG", vendor: "Generic" }), "Generic PETG");
+  assert.equal(pickPreset(p1s, { type: "PLA+", vendor: "Generic", suggested: "Generic PLA" }), "DeepLee PLA PLA+ @Bambu Lab P1S 0.4 nozzle");
 });

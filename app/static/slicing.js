@@ -4,7 +4,7 @@
 import { colorName, loadPrinters, printerById, stateBadge, watchToolheads } from "./printers.js";
 import { createPartsViewer, createToolpathViewer, IDENTITY3, isIdentity, mulM, turnM } from "./viewer.js";
 import { createProcessPanel } from "./process.js";
-import { presetShort, processLabel } from "./presetnames.js";
+import { pickPreset, presetShort, processLabel } from "./presetnames.js";
 import { pickPieces, pieceKey, stlStem } from "./parts.js";
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -451,21 +451,14 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       // A preset the user picked stays; otherwise follow the material loaded on
       // the toolhead (or, if the printer doesn't say, the file's): last time's
       // pick for this toolhead if it's that material, then the last pick for
-      // that material, then the slicer's suggestion, then any preset of it.
+      // that material, then the slicer's suggestion, then the closest preset of
+      // it. Never another material: then it's left for the user to pick.
       const prev = keep && byHand.has(i) ? (sel.value || chosen[i] || "") : "";
-      const typeOf = (n) => (fils.find((f) => f.name === n)?.type || "").toUpperCase();
-      const lt = loadedType(i).toUpperCase();
-      const slotType = lt || (slots[i].type || "").toUpperCase();
-      const ok = (n) => fils.some((f) => f.name === n) && (!slotType || typeOf(n) === slotType);
-      const lastHere = last.filaments?.[i];
-      const vendor = loadedVendor(i).toLowerCase();
-      const ofType = fils.filter((f) => (f.type || "").toUpperCase() === slotType);
-      const pick = (prev && fils.some((f) => f.name === prev) && prev)
-        || [lastHere, last.byType?.[slotType], d.filaments[i]].find(ok)
-        || (vendor && ofType.find((f) => f.name.toLowerCase().includes(vendor))?.name)
-        || ofType[0]?.name || fils.find((f) => f.type === "PLA")?.name || fils[0]?.name;
+      const slotType = loadedType(i) || slots[i].type || "";
+      const pick = (prev && fils.some((f) => f.name === prev) && prev) || pickPreset(fils, { type: slotType, vendor: loadedVendor(i),
+        remembered: [last.filaments?.[i], last.byType?.[slotType.toUpperCase()]], suggested: d.filaments[i] });
       const cal = o.calibrated || {};
-      sel.innerHTML = fils.map((f) => option(f.name,
+      sel.innerHTML = (pick ? "" : option("", `Pick a preset (none for ${slotType})`, true)) + fils.map((f) => option(f.name,
         `${presetShort(f.name)}${f.user ? " (yours)" : ""}${cal[f.name] ? ` · flow ${cal[f.name]} ✓` : ""}`, f.name === pick)).join("");
       sel.title = sel.value;
       chosen[i] = sel.value;
@@ -473,6 +466,12 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     if (!procs.names.length || !fils.length) warnBox.innerHTML = `<div class="notice warn">No process or filament presets for ${esc(machine)}.</div>`;
   }
 
+  // Slots a piece prints from that have no preset picked.
+  const unpicked = () => {
+    const used = usedSlots();
+    return filSels().map((s, i) => (!s.value && (!used || used.has(i + 1)) ? i : -1)).filter((i) => i >= 0);
+  };
+  const unpickedText = (list) => list.map((i) => `${slotTag(i)} has no preset for ${loadedType(i) || slots[i]?.type || "its filament"}. Pick one under Filaments.`).join(" ");
   function check() {
     const usePresets = mode() === "presets";
     presetsBox.hidden = !usePresets;
@@ -486,6 +485,14 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     warnBox.innerHTML = cold.length
       ? `<div class="notice warn">${cold.map((f) => esc(f.name)).join(", ")} ${cold.length > 1 ? "have" : "has"} no bed temperature for this plate, so the bed won't heat. Pick another plate.</div>`
       : "";
+    const none = unpicked();
+    if (none.length) warnBox.innerHTML += `<div class="notice warn">${esc(unpickedText(none))}</div>`;
+    // A reopened file's filament that no longer fits what's loaded.
+    const swapped = (made?.used || []).filter((n) => {
+      const now = filSels()[n - 1]?.value;
+      return now && made.filaments[n - 1] && now !== made.filaments[n - 1] && !byHand.has(n - 1);
+    });
+    if (swapped.length) warnBox.innerHTML += `<small class="muted">${esc(swapped.map((n) => `${slotTag(n - 1)}: the old file used ${presetShort(made.filaments[n - 1])}, now ${presetShort(filSels()[n - 1].value)} to match what's loaded.`).join(" "))}</small>`;
   }
 
   // ------------------------------------------------ temperatures
@@ -1346,6 +1353,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       customSkin = panel.customSkin();
       if (customSkin && (!isStl || extraList().length)) throw new Error("Custom Skin requires a single STL. Remove the extra STL files from the plate, or clear the Custom Skin image.");
       pauseLayers = parsePauses($("[data-pauses]")?.value || "");
+      const none = mode() === "presets" ? unpicked() : [];
+      if (none.length) throw new Error(unpickedText(none));
     } catch (e) {
       progress.innerHTML = `<div class="notice error">${esc(e.message)}</div>`;
       return;
@@ -1353,7 +1362,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const body = {
       file_id: file.id, printer: printerId, mode: mode(),
       machine: machineSel.value, process: processSel.value, bed_type: bedSel.value,
-      filaments: filSels().map((s) => s.value), plate: Number($("[data-plate]")?.value || 0),
+      // An unused slot without a preset still needs one for the slicer to load.
+      filaments: filSels().map((s) => s.value || filSels().find((x) => x.value)?.value || s.options[1]?.value || ""), plate: Number($("[data-plate]")?.value || 0),
       overrides, author_profile: author(), auto_orient: !!objs.auto,
     };
     if (saveCopy) body.save_copy = true;
