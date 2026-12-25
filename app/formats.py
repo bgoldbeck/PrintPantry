@@ -318,6 +318,58 @@ def _norm_color(value: str) -> str:
     return value.upper() if re.fullmatch(r"#[0-9a-fA-F]{6}", value) else value
 
 
+_BED_TEMP_KEYS = {"Textured PEI Plate": "textured_plate_temp", "High Temp Plate": "hot_plate_temp",
+                  "Cool Plate": "cool_plate_temp", "Engineering Plate": "eng_plate_temp",
+                  "Textured Cool Plate": "textured_cool_plate_temp", "Supertack Plate": "supertack_plate_temp"}
+
+
+def gcode_made_with(path: Path) -> dict | None:
+    """The presets, settings, temperatures and parts an OrcaSlicer G-code was
+    sliced with (its CONFIG_BLOCK), or None when it doesn't hold them."""
+    head, tail = _read_head_tail(path)
+    text = tail or head
+    m = re.search(r"^; CONFIG_BLOCK_START\s*$(.*?)^; CONFIG_BLOCK_END", text, re.M | re.S)
+    if not m:
+        return None
+    config = {k: v.strip() for k, v in re.findall(r"^; ([a-z0-9_]+) =(.*)$", m.group(1), re.M)}
+
+    def names(key: str) -> list[str]:
+        raw = config.get(key, "")
+        return re.findall(r'"([^"]*)"', raw) if '"' in raw else [x.strip() for x in raw.split(";") if x.strip()]
+
+    def numbers(key: str) -> list[int | None]:
+        out = []
+        for x in config.get(key, "").split(","):
+            try:
+                out.append(int(round(float(x))))
+            except ValueError:
+                out.append(None)
+        return out
+
+    filaments = names("filament_settings_id")
+    bed = _BED_TEMP_KEYS.get(config.get("curr_bed_type", ""), "")
+    fields = {"nozzle": numbers("nozzle_temperature"), "nozzle_first": numbers("nozzle_temperature_initial_layer")}
+    if bed:
+        fields |= {"bed": numbers(bed), "bed_first": numbers(bed + "_initial_layer")}
+    temps = [{k: v[i] for k, v in fields.items() if i < len(v) and v[i] is not None} for i in range(len(filaments))]
+    grams = re.findall(r"^; filament used \[g\] = (.+)$", text, re.M)
+    used = []
+    if grams:
+        for i, g in enumerate(grams[-1].split(","), 1):
+            try:
+                if float(g) > 0:
+                    used.append(i)
+            except ValueError:
+                pass
+    parts: dict[str, int] = {}
+    for name in re.findall(r"^EXCLUDE_OBJECT_DEFINE NAME=(\S+)", head, re.M):
+        name = re.sub(r"_id_\d+_copy_\d+$", "", name)
+        parts[name] = parts.get(name, 0) + 1
+    return {"machine": (names("printer_settings_id") or [""])[0], "process": (names("print_settings_id") or [""])[0],
+            "bed_type": config.get("curr_bed_type", ""), "filaments": filaments, "temps": temps, "used": used,
+            "parts": parts, "config": config}
+
+
 def read_gcode(path: Path) -> FileInfo:
     try:
         head, tail = _read_head_tail(path)

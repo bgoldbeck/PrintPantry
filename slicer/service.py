@@ -386,6 +386,7 @@ class Job:
     skin_id: str = ""
     preview_only: bool = False
     save_copy: bool = False
+    replace_path: str = ""  # the old print file this one takes the place of
     calib: dict = field(default_factory=dict)  # set for calibration prints (kind, test, toolhead, base, blocks)
     render: dict = field(default_factory=dict)  # set for parametric renders (see render.py)
     state: str = "queued"  # queued | running | done | failed
@@ -585,6 +586,9 @@ def submit(body: dict, *, preview_only: bool = False) -> Job:
             raise BadRequest("Custom Skin requires a single STL file")
         descriptor = f"{skin.width}x{skin.height}:{skin.depth:.6f}:".encode("ascii")
         skin_id = hashlib.blake2s(descriptor + skin.pixels, digest_size=4).hexdigest()
+    replace_path = str(body.get("replace_path") or "")
+    if replace_path:
+        library_path(replace_path, (".gcode", ".gcode.3mf"))
     job = Job(
         id=uuid.uuid4().hex[:12], path=path, printer=printer.id, mode=mode,
         machine=str(body.get("machine", "")), process=str(body.get("process", "")),
@@ -598,6 +602,7 @@ def submit(body: dict, *, preview_only: bool = False) -> Job:
         pause_layers=pause_layers,
         custom_skin=skin, skin_id=skin_id, preview_only=preview_only,
         save_copy=bool(body.get("save_copy")) or src.name.lower().endswith(".gcode.3mf"),
+        replace_path=replace_path,
     )
     if job.by_object:
         job.keep_positions = False  # each STL its own object, printed whole one after another
@@ -1374,9 +1379,11 @@ def publish(job: Job, printer: Printer, src: Path, out: Path) -> list[str]:
         stem = re.sub(r"(?i)(?:[ _-](?:U1|P1S))?\.gcode$", "", src.stem)
         stem = re.sub(r" - edit \d+$", "", stem)
         existing = {p.name.casefold() for p in dest_dir.iterdir()}
-        revision = 1
+        # Replacing: take the plain name back, unless another print file has it.
+        revision = 0 if job.replace_path else 1
+        existing.discard(Path(job.replace_path).name.casefold())
         while True:
-            candidate = src.with_name(f"{stem} - edit {revision}{src.suffix}")
+            candidate = src.with_name(f"{stem} - edit {revision}{src.suffix}" if revision else f"{stem}{src.suffix}")
             prefix = output_name(candidate, printer, None, job.copies, job.scale, job.skin_id).removesuffix("." + printer.output)
             if not any(n.startswith(prefix.casefold() + suffix) for n in existing for suffix in (".", "_plate_")):
                 src = candidate
@@ -1415,6 +1422,9 @@ def publish(job: Job, printer: Printer, src: Path, out: Path) -> list[str]:
         os.chmod(tmp, 0o664)
         os.replace(tmp, target)
         written.append(target.relative_to(LIBRARY).as_posix())
+    if written and job.replace_path and job.replace_path not in written:
+        library_path(job.replace_path, (".gcode", ".gcode.3mf")).unlink(missing_ok=True)
+        log.info("job %s: replaced %s", job.id, job.replace_path)
     return written
 
 

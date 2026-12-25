@@ -5,7 +5,7 @@ import { colorName, loadPrinters, printerById, stateBadge, watchToolheads } from
 import { createPartsViewer, createToolpathViewer, IDENTITY3, isIdentity, mulM, turnM } from "./viewer.js";
 import { createProcessPanel } from "./process.js";
 import { presetShort, processLabel } from "./presetnames.js";
-import { pickPieces, stlStem } from "./parts.js";
+import { pickPieces, pieceKey, stlStem } from "./parts.js";
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -261,7 +261,11 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   const proj = o.project;
   const embedded = file.kind === "sliced3mf";
   let saveCopy = !!ctx.reslice;
-  const last = embedded ? {} : loadLast(printerId);
+  // ctx.made: what the reopened G-code was sliced with (GET /api/slicer/made-with).
+  const made = saveCopy && !embedded && ctx.made?.found ? ctx.made : null;
+  const replaces = saveCopy ? ctx.replaces || null : null;
+  const last = embedded ? {} : made ? { start: "presets", machine: made.machine, process: made.process,
+    bed_type: made.bed_type, bedV: 2, filaments: made.filaments } : loadLast(printerId);
   const has = (list, v) => v && list.includes(v);
   const machineNames = o.machines.map((m) => m.name);
   const d = { ...o.defaults };
@@ -331,7 +335,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       <div class="slice-cols">
         <section class="slice-plate" data-objects></section>
         <section class="slice-settings">
-          ${saveCopy ? `<p class="notice">${embedded ? "Using the models and settings saved in this 3MF. Check any layer pauses before slicing." : "Review the source parts and settings."} Your original print file stays unchanged.</p>` : ""}
+          ${saveCopy ? `<small class="muted" data-reslice-note>${embedded ? "Using the models and settings saved in this 3MF. Check any layer pauses before slicing." : made
+            ? `Settings filled in from <strong>${esc(replaces?.name || "the old print file")}</strong>. It doesn't record scale, way up, layer pauses or custom skin, so check those.`
+            : "This print file doesn't hold its settings, so these are your usual ones. Check them and the parts."}</small>` : ""}
           ${hasOwn ? `<div class="field"><span>Start from</span><div class="seg" role="radiogroup">
               <label><input type="radio" name="start" value="author"${d.start === "author" ? " checked" : ""}><span>${embedded ? "Saved slice" : "Author's profile"}</span></label>
               <label><input type="radio" name="start" value="presets"${d.start === "presets" ? " checked" : ""}><span>Our preset</span></label>
@@ -362,6 +368,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       <div data-progress></div>
       <div class="dialog-actions">${canPrintAfter ? `<label class="check print-after" title="Sends the sliced file to ${esc(printerName)} as soon as it's ready. You can close this window.">
           <input type="checkbox" data-print-after> Print when sliced <small class="muted">(bed is clear)</small></label>` : ""}
+        ${replaces ? `<label class="check" title="Once the new slice is ready it takes the place of ${esc(replaces.name)}, which is deleted. If slicing fails the old file stays.">
+          <input type="checkbox" data-replace> Replace old file</label>` : ""}
         <button class="ghost" data-close>Cancel</button>
         <button class="ghost" data-trial title="Slice the current settings to inspect fuzzy skin, walls and infill without saving or printing"${tooMany ? " disabled" : ""}>Preview layers</button>
         <button data-go${tooMany ? " disabled" : ""}>${saveCopy ? "Slice new copy" : "Slice"}</button></div>
@@ -491,6 +499,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   const tempEdits = [];  // per slot: {field: °C} that differ from the preset
   const tempFor = [];  // the preset each slot's edits were typed for
   const remember = [];  // per slot: save these temperatures for the preset + plate
+  const madeTemps = [];  // per slot: the reopened file's temperatures were filled in
+  const rememberTouched = [];
   const rememberFor = [];  // the preset + plate each Remember tick was set for
   let tempSig = "";
   const tempKey = (i) => (mode() === "project" ? "" : `${filSels()[i]?.value || ""}\n${bedSel.value}`);
@@ -516,6 +526,15 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       const preset = mode() === "project" ? "project" : (filSels()[i]?.value || "");
       if (tempFor[i] !== undefined && tempFor[i] !== preset) delete tempEdits[i];  // another filament: start from its preset
       tempFor[i] = preset;
+      // Only for the filament they were made with.
+      if (made && !madeTemps[i] && preset && preset === made.filaments[i]) {
+        madeTemps[i] = true;
+        const def = tempDefaults(i);
+        for (const [k] of TEMP_FIELDS) {
+          const v = made.temps[i]?.[k];
+          if (v != null && v !== def[k]) (tempEdits[i] ||= {})[k] = v;
+        }
+      }
       if (rememberFor[i] !== tempKey(i)) { remember[i] = !!savedFor(i); rememberFor[i] = tempKey(i); }
     });
     tempEdits.length = Math.min(tempEdits.length, slots.length);
@@ -559,7 +578,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       inp.onchange = () => check();
     });
     box.querySelectorAll("[data-remember]").forEach((cb) => {
-      cb.onchange = () => { remember[Number(cb.dataset.remember)] = cb.checked; };
+      cb.onchange = () => { remember[Number(cb.dataset.remember)] = cb.checked; rememberTouched[Number(cb.dataset.remember)] = true; };
     });
   }
   // Save (or forget) the ticked rows' temperatures for their preset + plate.
@@ -568,6 +587,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const jobs = slots.map(async (_, i) => {
       const filament = filSels()[i]?.value;
       if (!filament) return;
+      if (made && !rememberTouched[i]) return;  // an old file's temperatures don't change the remembered ones
       const key = tempKey(i), had = savedTemps.get(key);
       const vals = { ...tempDefaults(i), ...(tempEdits[i] || {}) };
       if (remember[i]) {
@@ -617,7 +637,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   }, heads);
   panel = createProcessPanel($("[data-process-panel]"), {
     printerId, fileId: file.id,
-    reslice: saveCopy, customSkinSupported: isStl,
+    reslice: saveCopy, made: made?.values, customSkinSupported: isStl,
     base: () => ({ mode: start() === "author" ? "project" : "presets", process: processSel.value, machine: machineSel.value }),
   });
   // Copies (Max, layout, "Print by object") follow the panel's Print sequence and brim.
@@ -673,6 +693,16 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     // separate pieces (a lid and its box) get laid out apart, as printed.
   } else if (ctx.alone) objs.together.clear();
   else if (!kit && isStl && !savedPlate?.together?.length) customizePartners(file, siblings).forEach((s) => objs.together.add(s.id));
+
+  // Reopened G-code: as many of each part as it had.
+  if (made && isStl) {
+    const count = (f) => Object.entries(made.parts).find(([n]) => pieceKey(n) === pieceKey(f.name))?.[1] || 1;
+    if (!objs.together.size) objs.copies = count(file);
+    else {
+      objs.mainCount = count(file);
+      objs.together.forEach((id) => (objs.counts[id] = count(siblings.find((s) => s.id === id))));
+    }
+  }
 
   // Filament rows: as many as the highest toolhead in use (a 3MF keeps all its own).
   function syncRows() {
@@ -1174,7 +1204,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     // Added STLs too.
     const loaded = loadedCount();
     for (const it of objs.items) {
-      if (it.key.startsWith("f") && !(it.key in objs.assign)) objs.assign[it.key] = kit ? 1 : ((it.extruder - 1) % loaded) + 1;
+      if (it.key.startsWith("f") && !(it.key in objs.assign)) objs.assign[it.key] = kit ? 1
+        : made?.used.length === 1 ? made.used[0] : ((it.extruder - 1) % loaded) + 1;
     }
     if (only && !objs.restored) {
       objs.restored = true;
@@ -1301,7 +1332,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   $("[data-close]").onclick = () => dlg.close();
   $("[data-plate]")?.addEventListener("change", renderPrime);
   const printAfter = $("[data-print-after]");
-  if (printAfter) printAfter.onchange = () => { go.textContent = printAfter.checked ? "Slice & print" : saveCopy ? "Slice new copy" : "Slice"; };
+  const goLabel = () => (printAfter?.checked ? "Slice & print" : $("[data-replace]")?.checked ? "Slice & replace" : saveCopy ? "Slice new copy" : "Slice");
+  if (printAfter) printAfter.onchange = () => { go.textContent = goLabel(); };
+  if ($("[data-replace]")) $("[data-replace]").onchange = () => { go.textContent = goLabel(); };
 
   $("[data-trial]").onclick = () => slice(true);
   go.onclick = () => slice(false);
@@ -1324,6 +1357,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       overrides, author_profile: author(), auto_orient: !!objs.auto,
     };
     if (saveCopy) body.save_copy = true;
+    if (!trial && $("[data-replace]")?.checked) body.replace_file = replaces.id;
     if (towerOff()) body.overrides = { ...overrides, enable_prime_tower: "0" };
     if (customSkin) body.custom_skin = customSkin;
     if (temps) body.temps = temps;
@@ -1382,7 +1416,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     } catch (e) {
       progress.innerHTML = `<div class="notice error">${esc(e.message)}</div>`;
       go.disabled = false;
-      go.textContent = printAfter?.checked ? "Slice & print" : saveCopy ? "Slice new copy" : "Slice";
+      go.textContent = goLabel();
       $("[data-trial]").disabled = false; enabled.forEach((x) => (x.disabled = false));
       return;
     }
@@ -1408,6 +1442,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
         progress.innerHTML = `<div class="notice success"><span class="notice-icon">✓</span><div class="notice-body"><strong>Done in ${secs} s!</strong> Saved ${job.outputs.map((p) => `<code>${esc(p.split("/").pop())}</code>`).join(", ")}.${used || paused ? `<div class="usage">${used}${paused}</div>` : ""}${warn}</div></div>`;
         go.textContent = "Edit & re-slice";
         go.disabled = false;
+        // The file this window was opened from is gone: start again from the new one.
+        go.hidden = !!body.replace_file;
         go.onclick = () => {
           saveCopy = true;
           enabled.forEach((x) => (x.disabled = false));
@@ -1426,7 +1462,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       }
       if (job.state === "failed") {
         progress.innerHTML = `<div class="notice error">${esc(job.message)}${job.log ? `<details><summary>Slicer log</summary><pre>${esc(job.log.slice(-2000))}</pre></details>` : ""}</div>`;
-        go.textContent = printAfter?.checked ? "Slice & print" : saveCopy ? "Slice new copy" : "Slice";
+        go.textContent = goLabel();
         go.disabled = $("[data-trial]").disabled = false;
         enabled.forEach((x) => (x.disabled = false));
         return;

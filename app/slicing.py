@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 from . import process_settings as PS
+from .formats import gcode_made_with
 
 log = logging.getLogger("printpantry.slicing")
 SLICEABLE = ("project3mf", "stl")
@@ -43,6 +44,7 @@ class SliceRequest(BaseModel):
     author_profile: bool = False  # presets mode: carry the 3MF's own process settings over first
     # Send the result to the printer when it's sliced (the user ticked "bed is clear").
     save_copy: bool = False
+    replace_file: str = ""  # with save_copy: the old print file this slice takes the place of
     print_after: bool = False
     preview_only: bool = False
     # STLs without a saved print orientation are turned to the least overhang.
@@ -175,7 +177,14 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
             raise HTTPException(400, "Re-slice a print file as a new copy")
         if req.custom_skin is not None and (f.kind != "stl" or req.extra_files):
             raise HTTPException(400, "Custom Skin requires a single STL file")
-        body = req.model_dump(exclude={"file_id", "extra_files", "author_profile"}, exclude_none=True)
+        old = None
+        if req.replace_file and not req.preview_only:
+            old, _ = resolve(req.replace_file)
+            if not req.save_copy or old.kind not in ("gcode", "sliced3mf") or old.printer != req.printer:
+                raise HTTPException(400, "Only a print file for the same printer can be replaced")
+        body = req.model_dump(exclude={"file_id", "extra_files", "author_profile", "replace_file"}, exclude_none=True)
+        if old:
+            body["replace_path"] = old.relpath
         body["path"] = f.relpath
         overrides = PS.normalise(req.overrides)
         if req.author_profile and req.mode == "presets" and f.kind in ("project3mf", "sliced3mf"):
@@ -256,6 +265,20 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
         if f.kind != "stl":
             raise HTTPException(400, "Only STLs can be turned for printing")
         return client.call("POST", "/orient", timeout=120, json={"path": f.relpath})
+
+    @router.get("/made-with")
+    def made_with(file_id: str):
+        """What a G-code file was sliced with, to fill in the slice window again."""
+        f, path = resolve(file_id)
+        if f.kind != "gcode":
+            raise HTTPException(400, f"{f.name} isn't a G-code file")
+        made = gcode_made_with(path)
+        if not made:
+            return {"found": False}
+        values = PS.carry_over(made.pop("config"))
+        values.pop("enable_prime_tower", None)  # the window decides that from the toolheads in use
+        made["values"] = {k: (v[0] if isinstance(v, list) else v) for k, v in values.items()}
+        return {"found": True, **made}
 
     @router.get("/process")
     def process_values(printer: str = "u1", process: str = "", file_id: str = "", mode: str = "presets"):

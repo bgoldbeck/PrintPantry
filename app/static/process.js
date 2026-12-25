@@ -369,7 +369,14 @@ export function createProcessPanel(box, ctx) {
     await refreshBase();
     const want = ctx.reslice ? "" : remembered(ctx.printerId);
     if (want && state.presets.some((p) => p.name === want)) loadPreset(want);
-    else render();
+    else {
+      // Reopened G-code: what it was sliced with, as changes on top of the preset.
+      for (const [k, v] of Object.entries(ctx.made || {})) {
+        const o = state.cat.byKey[k];
+        if (o && state.base[k] != null && !same(o, v, state.base[k])) state.overrides[k] = v;
+      }
+      render();
+    }
   })();
 
   const api_ = {

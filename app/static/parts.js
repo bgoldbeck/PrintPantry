@@ -16,7 +16,7 @@ export const stlStem = (name) => String(name ?? "").replace(/\.stl$/i, "");
 export const naturalCompare = (a, b) =>
   String(a ?? "").localeCompare(String(b ?? ""), undefined, { numeric: true, sensitivity: "base" });
 
-const pieceKey = (name) => stlStem(String(name ?? "").trim()).replace(/[\s_]+/g, " ").trim().toLowerCase();
+export const pieceKey = (name) => stlStem(String(name ?? "").trim()).replace(/[\s_]+/g, " ").trim().toLowerCase();
 
 /**
  * Which pieces of a project 3MF are the ticked STLs? `items` are the slicer's

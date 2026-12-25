@@ -22,7 +22,7 @@ import { wikiPage } from "./wiki.js";
 import { costHtml, loadPricing, spoolsPage } from "./spools.js";
 import { settingsPage } from "./temps.js";
 import { usagePage } from "./usage.js";
-import { matchesPartQuery, sectionedGroups, stlStem, stlSubdir, UNSORTED } from "./parts.js";
+import { matchesPartQuery, pieceKey, sectionedGroups, stlStem, stlSubdir, UNSORTED } from "./parts.js";
 
 const view = document.getElementById("view");
 const statusEl = document.getElementById("status");
@@ -864,7 +864,7 @@ async function modelPage(id) {
   hydrateStlCovers(view);
   historyCtx([m]).then((ctx) => historyPanel(document.getElementById("history"), m.id, ctx));
   // Selecting another tile replaces the file card, so handle its actions on the layout.
-  view.querySelector(".model-layout").addEventListener("click", (e) => {
+  view.querySelector(".model-layout").addEventListener("click", async (e) => {
     const print = e.target.closest("[data-print]");
     if (print) {
       openPrintDialog(print.dataset.print, print.dataset.printer);
@@ -874,23 +874,35 @@ async function modelPage(id) {
     if (edit) {
       const output = sliced.find((x) => x.id === edit.dataset.reslice);
       if (!output) return;
-      const again = (source) => openSliceDialog(source, output.printer, async (job) => {
+      // A set of per-plate files isn't replaced one by one.
+      const replaces = /_plate_\d+\.gcode$/i.test(output.name) ? null : output;
+      const again = (source, more = {}) => openSliceDialog(source, output.printer, async (job) => {
         await refreshLibrary();
         const updated = await api(`/api/models/${m.id}`);
         const result = updated.files.find((f) => f.path === job.outputs?.[0]);
         if (result) PICKED.set(`print:${m.id}:${output.printer}`, result.id);
         route();
-      }, { reslice: true, siblings: rawStls, alone: true });
+      }, { reslice: true, siblings: rawStls, alone: true, replaces, ...more });
       if (output.kind === "sliced3mf") return again(output);
+      const made = await api(`/api/slicer/made-with?file_id=${output.id}`).catch(() => null);
+      // Its parts by name: all of them STLs here = that's the plate to rebuild.
+      const names = Object.keys(made?.parts || {}).map(pieceKey);
+      const hits = names.map((n) => rawStls.find((f) => pieceKey(f.name) === n));
+      const plate = names.length && hits.every(Boolean) ? hits : [];
+      const start = (source) => again(source, { made, with: plate.length > 1 && source === plate[0] ? plate.slice(1).map((f) => f.id) : null });
       // Plain G-code has no editable geometry. Let the user confirm a source
       // even on a name match, since the original plate may contain other STLs.
       const choices = [...projects, ...rawStls];
       const dlg = document.createElement("dialog");
       dlg.className = "prompt-dialog";
       const stem = sourceName(output.name).replace(/ - edit \d+$/, "").toLowerCase();
-      dlg.innerHTML = `<h2>Choose a source</h2><p>G-code only contains print instructions. Start with a project or STL and check the parts and settings before re-slicing.</p>
+      if (choices.length === 1) return start(choices[0]);
+      const same = choices.find((f) => f.name.replace(/\.(stl|3mf)$/i, "").toLowerCase() === stem);
+      const pre = plate[0] || same;
+      dlg.innerHTML = `<h2>Choose a source</h2><p>${made?.found ? "The old settings get filled in, but this" : "This"} print file doesn't hold the 3D model${
+        plate.length ? `. It was made from ${esc(plate.map((f) => stlStem(f.name)).join(", "))}` : names.length ? `. Its parts: ${esc(Object.keys(made.parts).join(", "))}` : ""}. Pick the file to slice again.</p>
         <select aria-label="Source file">${choices.map((f) =>
-          `<option value="${f.id}"${f.name.replace(/\.(stl|3mf)$/i, "").toLowerCase() === stem ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>
+          `<option value="${f.id}"${f === pre ? " selected" : ""}>${esc(f.name)}${f === plate[0] && plate.length > 1 ? ` + ${plate.length - 1} more` : ""}</option>`).join("")}</select>
         <div class="dialog-actions"><button class="ghost" data-cancel>Cancel</button><button data-edit>Edit settings</button></div>`;
       document.body.appendChild(dlg);
       dlg.onclose = () => dlg.remove();
@@ -898,7 +910,7 @@ async function modelPage(id) {
       dlg.querySelector("[data-edit]").onclick = () => {
         const source = choices.find((x) => x.id === dlg.querySelector("select").value);
         dlg.close();
-        if (source) again(source);
+        if (source) start(source);
       };
       dlg.showModal();
       return;
