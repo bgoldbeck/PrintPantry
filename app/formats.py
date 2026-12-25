@@ -364,7 +364,8 @@ def gcode_made_with(path: Path) -> dict | None:
     parts: dict[str, int] = {}
     for name in re.findall(r"^EXCLUDE_OBJECT_DEFINE NAME=(\S+)", head, re.M):
         name = re.sub(r"_id_\d+_copy_\d+$", "", name)
-        parts[name] = parts.get(name, 0) + 1
+        if name not in ("input.stl", "input.3mf"):  # the slicer's working copy, not a part's name
+            parts[name] = parts.get(name, 0) + 1
     return {"machine": (names("printer_settings_id") or [""])[0], "process": (names("print_settings_id") or [""])[0],
             "bed_type": config.get("curr_bed_type", ""), "filaments": filaments, "temps": temps, "used": used,
             "parts": parts, "config": config}
