@@ -311,8 +311,15 @@ def library_path(relpath: str, exts: tuple = (".3mf", ".stl")) -> Path:
         raise BadRequest("Bad path")
     if not path.is_file():
         raise BadRequest(f"{relpath} not found")
-    if not path.name.lower().endswith(exts) or path.name.lower().endswith(".gcode.3mf"):
+    if not path.name.lower().endswith(exts):
         raise BadRequest("Only project 3MF and STL files can be sliced")
+    if path.name.lower().endswith(".gcode.3mf"):
+        try:
+            with zipfile.ZipFile(path) as package:
+                if "3D/3dmodel.model" not in package.namelist() or project.SETTINGS not in package.namelist():
+                    raise BadRequest("No editable model in this print file. Slice the original STL or project instead.")
+        except zipfile.BadZipFile as exc:
+            raise BadRequest("Invalid print file") from exc
     return path
 
 
@@ -378,6 +385,7 @@ class Job:
     custom_skin: S.Skin | None = field(default=None, repr=False)
     skin_id: str = ""
     preview_only: bool = False
+    save_copy: bool = False
     calib: dict = field(default_factory=dict)  # set for calibration prints (kind, test, toolhead, base, blocks)
     render: dict = field(default_factory=dict)  # set for parametric renders (see render.py)
     state: str = "queued"  # queued | running | done | failed
@@ -589,6 +597,7 @@ def submit(body: dict, *, preview_only: bool = False) -> Job:
         temps=clean_temps(body.get("temps")), scale=scale,
         pause_layers=pause_layers,
         custom_skin=skin, skin_id=skin_id, preview_only=preview_only,
+        save_copy=bool(body.get("save_copy")) or src.name.lower().endswith(".gcode.3mf"),
     )
     if job.by_object:
         job.keep_positions = False  # each STL its own object, printed whole one after another
@@ -1360,6 +1369,19 @@ def build_preview(job: Job, printer: Printer, out: Path) -> None:
 def publish(job: Job, printer: Printer, src: Path, out: Path) -> list[str]:
     dest_dir = output_dir(src)
     dest_dir.mkdir(parents=True, exist_ok=True)
+    # Keep the printer tag at the end so the scanner still recognizes each revision.
+    if job.save_copy or src.name.lower().endswith(".gcode.3mf"):
+        stem = re.sub(r"(?i)(?:[ _-](?:U1|P1S))?\.gcode$", "", src.stem)
+        stem = re.sub(r" - edit \d+$", "", stem)
+        existing = {p.name.casefold() for p in dest_dir.iterdir()}
+        revision = 1
+        while True:
+            candidate = src.with_name(f"{stem} - edit {revision}{src.suffix}")
+            prefix = output_name(candidate, printer, None, job.copies, job.scale, job.skin_id).removesuffix("." + printer.output)
+            if not any(n.startswith(prefix.casefold() + suffix) for n in existing for suffix in (".", "_plate_")):
+                src = candidate
+                break
+            revision += 1
     produced: list[tuple[Path, str]] = []
     if printer.output == "gcode.3mf":
         f = out / "result.gcode.3mf"
@@ -1372,7 +1394,7 @@ def publish(job: Job, printer: Printer, src: Path, out: Path) -> list[str]:
             plate = n if len(plates) > 1 or job.plate else None
             produced.append((f, output_name(src, printer, plate, job.copies, job.scale, job.skin_id)))
     written = []
-    if produced and printer.output == "gcode" and not job.plate:
+    if produced and printer.output == "gcode" and not job.plate and not job.save_copy:
         # A full re-slice replaces every earlier output for this source, so a
         # model that went from 3 plates to 2 doesn't keep a stale plate 3 (and
         # a single-plate result doesn't sit next to old per-plate files).

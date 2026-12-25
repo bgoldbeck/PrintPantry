@@ -42,6 +42,7 @@ class SliceRequest(BaseModel):
     temps: list[dict] = []
     author_profile: bool = False  # presets mode: carry the 3MF's own process settings over first
     # Send the result to the printer when it's sliced (the user ticked "bed is clear").
+    save_copy: bool = False
     print_after: bool = False
     preview_only: bool = False
     # STLs without a saved print orientation are turned to the least overhang.
@@ -115,7 +116,7 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
 
     def sliceable(file_id: str):
         f, _ = resolve(file_id)
-        if f.kind not in SLICEABLE:
+        if f.kind not in (*SLICEABLE, "sliced3mf"):
             raise HTTPException(400, f"{f.name} can't be sliced; pick a project 3MF or an STL")
         return f
 
@@ -170,12 +171,14 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
     @router.post("/jobs")
     def start(req: SliceRequest):
         f = sliceable(req.file_id)
+        if f.kind == "sliced3mf" and not req.save_copy:
+            raise HTTPException(400, "Re-slice a print file as a new copy")
         if req.custom_skin is not None and (f.kind != "stl" or req.extra_files):
             raise HTTPException(400, "Custom Skin requires a single STL file")
         body = req.model_dump(exclude={"file_id", "extra_files", "author_profile"}, exclude_none=True)
         body["path"] = f.relpath
         overrides = PS.normalise(req.overrides)
-        if req.author_profile and req.mode == "presets" and f.kind == "project3mf":
+        if req.author_profile and req.mode == "presets" and f.kind in ("project3mf", "sliced3mf"):
             # The author's settings (e.g. a MakerWorld profile) on top of this
             # printer's process preset, and the user's changes on top of those.
             own = client.call("GET", "/process", params={"printer": req.printer, "mode": "project", "path": f.relpath})

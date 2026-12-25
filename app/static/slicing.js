@@ -258,7 +258,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   } catch { /* none */ }
 
   const proj = o.project;
-  const last = loadLast(printerId);
+  const embedded = file.kind === "sliced3mf";
+  let saveCopy = !!ctx.reslice;
+  const last = embedded ? {} : loadLast(printerId);
   const has = (list, v) => v && list.includes(v);
   const machineNames = o.machines.map((m) => m.name);
   const d = { ...o.defaults };
@@ -320,7 +322,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   // in view (the body scrolls, not the dialog).
   dlg.innerHTML = `
     <header class="slice-head">
-      <h2 class="with-state">Slice for ${esc(o.printer.name)} ${printerById(o.printer.id) ? stateBadge(printerById(o.printer.id)) : ""}</h2>
+      <h2 class="with-state">${saveCopy ? "Edit &amp; re-slice" : "Slice"} for ${esc(o.printer.name)} ${printerById(o.printer.id) ? stateBadge(printerById(o.printer.id)) : ""}</h2>
       <p class="sub"><strong>${esc(file.name)}</strong>${proj.printer_model ? ` · set up for ${esc(proj.printer_model)}` : ""}</p>
     </header>
     <div class="slice-body">
@@ -328,8 +330,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       <div class="slice-cols">
         <section class="slice-plate" data-objects></section>
         <section class="slice-settings">
+          ${saveCopy ? `<p class="notice">${embedded ? "Using the models and settings saved in this 3MF. Check any layer pauses before slicing." : "Review the source parts and settings."} Your original print file stays unchanged.</p>` : ""}
           ${hasOwn ? `<div class="field"><span>Start from</span><div class="seg" role="radiogroup">
-              <label><input type="radio" name="start" value="author"${d.start === "author" ? " checked" : ""}><span>Author's profile</span></label>
+              <label><input type="radio" name="start" value="author"${d.start === "author" ? " checked" : ""}><span>${embedded ? "Saved slice" : "Author's profile"}</span></label>
               <label><input type="radio" name="start" value="presets"${d.start === "presets" ? " checked" : ""}><span>Our preset</span></label>
             </div></div>` : ""}
           <div data-presets>
@@ -360,7 +363,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
           <input type="checkbox" data-print-after> Print when sliced <small class="muted">(bed is clear)</small></label>` : ""}
         <button class="ghost" data-close>Cancel</button>
         <button class="ghost" data-trial title="Slice the current settings to inspect fuzzy skin, walls and infill without saving or printing"${tooMany ? " disabled" : ""}>Preview layers</button>
-        <button data-go${tooMany ? " disabled" : ""}>Slice</button></div>
+        <button data-go${tooMany ? " disabled" : ""}>${saveCopy ? "Slice new copy" : "Slice"}</button></div>
     </footer>`;
 
   const $ = (sel) => dlg.querySelector(sel);
@@ -613,7 +616,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   }, heads);
   panel = createProcessPanel($("[data-process-panel]"), {
     printerId, fileId: file.id,
-    customSkinSupported: isStl,
+    reslice: saveCopy, customSkinSupported: isStl,
     base: () => ({ mode: start() === "author" ? "project" : "presets", process: processSel.value, machine: machineSel.value }),
   });
   // Copies (Max, layout, "Print by object") follow the panel's Print sequence and brim.
@@ -651,7 +654,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       localStorage.setItem(PLATE_KEY, JSON.stringify(all));
     } catch { /* private mode */ }
   }
-  const savedPlate = (() => { try { return JSON.parse(localStorage.getItem(PLATE_KEY) || "{}")[file.id] || null; } catch { return null; } })();
+  const savedPlate = saveCopy ? null : (() => { try { return JSON.parse(localStorage.getItem(PLATE_KEY) || "{}")[file.id] || null; } catch { return null; } })();
   if (savedPlate && !kit) savedPlate.together.filter((id) => siblings.some((x) => x.id === id)).forEach((id) => objs.together.add(id));
   // Parts of one Customize design ("Sign - custom - SignWhite.stl" with
   // "... - SignBase.stl") go on the plate together, in place, so the letters
@@ -938,6 +941,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   const TOWER_KEY = "pp.slice.skipTower";
   let skipTower = true;
   try { skipTower = localStorage.getItem(TOWER_KEY) !== "0"; } catch { /* private mode */ }
+  if (embedded) skipTower = false;
   // Toolheads this slice prints from, or 0 when that can't be told (painted colours).
   function headsUsed() {
     const plate = Number($("[data-plate]")?.value || 0);
@@ -1275,7 +1279,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   $("[data-close]").onclick = () => dlg.close();
   $("[data-plate]")?.addEventListener("change", renderPrime);
   const printAfter = $("[data-print-after]");
-  if (printAfter) printAfter.onchange = () => { go.textContent = printAfter.checked ? "Slice & print" : "Slice"; };
+  if (printAfter) printAfter.onchange = () => { go.textContent = printAfter.checked ? "Slice & print" : saveCopy ? "Slice new copy" : "Slice"; };
 
   $("[data-trial]").onclick = () => slice(true);
   go.onclick = () => slice(false);
@@ -1297,6 +1301,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       filaments: filSels().map((s) => s.value), plate: Number($("[data-plate]")?.value || 0),
       overrides, author_profile: author(), auto_orient: !!objs.auto,
     };
+    if (saveCopy) body.save_copy = true;
     if (towerOff()) body.overrides = { ...overrides, enable_prime_tower: "0" };
     if (customSkin) body.custom_skin = customSkin;
     if (temps) body.temps = temps;
@@ -1338,7 +1343,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     go.disabled = $("[data-trial]").disabled = true;
     go.textContent = "Slicing...";
     await saveRemembered();
-    dlg.querySelectorAll("select, input").forEach((x) => (x.disabled = true));
+    const enabled = [...dlg.querySelectorAll("select:enabled, input:enabled")];
+    enabled.forEach((x) => (x.disabled = true));
     if (printAfter?.checked) body.print_after = true;
     const byType = {};
     body.filaments.forEach((n, i) => {
@@ -1354,8 +1360,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     } catch (e) {
       progress.innerHTML = `<div class="notice error">${esc(e.message)}</div>`;
       go.disabled = false;
-      go.textContent = "Slice";
-      dlg.querySelectorAll("select, input, button").forEach((x) => (x.disabled = false));
+      go.textContent = printAfter?.checked ? "Slice & print" : saveCopy ? "Slice new copy" : "Slice";
+      $("[data-trial]").disabled = false; enabled.forEach((x) => (x.disabled = false));
       return;
     }
     running = job;
@@ -1378,16 +1384,29 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
         const paused = job.pauses?.length ? `<span class="used">⏸ Pauses before layer ${job.pauses.map((p) => `${p.layer}${p.z != null ? ` (${p.z} mm)` : ""}`).join(", ")}</span>` : "";
         const used = (job.usage || []).map((g, i) => (g > 0 ? `<span class="used">${swatch(slotColour(i))} ${esc(slotTag(i))} ${g < 10 ? g.toFixed(1) : Math.round(g)} g</span>` : "")).join("");
         progress.innerHTML = `<div class="notice success"><span class="notice-icon">✓</span><div class="notice-body"><strong>Done in ${secs} s!</strong> Saved ${job.outputs.map((p) => `<code>${esc(p.split("/").pop())}</code>`).join(", ")}.${used || paused ? `<div class="usage">${used}${paused}</div>` : ""}${warn}</div></div>`;
-        go.textContent = "Done";
+        go.textContent = "Edit & re-slice";
+        go.disabled = false;
+        go.onclick = () => {
+          saveCopy = true;
+          enabled.forEach((x) => (x.disabled = false));
+          if (printAfter) printAfter.checked = false;
+          const toggle = $("[data-process-panel] [data-toggle]");
+          if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+          progress.innerHTML = '<small class="muted">The next slice will be saved as a new copy.</small>';
+          go.textContent = "Slice new copy";
+          go.onclick = () => slice(false);
+          $("[data-trial]").disabled = false;
+          $("[data-temps]").scrollIntoView({ block: "nearest" });
+        };
         $("[data-close]").textContent = "Close";
-        dlg.addEventListener("close", () => onDone?.(job), { once: true });
+        dlg.onclose = () => onDone?.(job);
         return;
       }
       if (job.state === "failed") {
         progress.innerHTML = `<div class="notice error">${esc(job.message)}${job.log ? `<details><summary>Slicer log</summary><pre>${esc(job.log.slice(-2000))}</pre></details>` : ""}</div>`;
-        go.textContent = "Slice";
+        go.textContent = printAfter?.checked ? "Slice & print" : saveCopy ? "Slice new copy" : "Slice";
         go.disabled = $("[data-trial]").disabled = false;
-        dlg.querySelectorAll("select, input").forEach((x) => (x.disabled = false));
+        enabled.forEach((x) => (x.disabled = false));
         return;
       }
       progress.innerHTML = `<div class="notice">${esc(job.state === "queued" ? "Waiting for another slice to finish..." : job.message || "Slicing...")} ${secs} s

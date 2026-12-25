@@ -65,7 +65,7 @@ function acceptable(opt, v) {
 
 // ctx: { printerId, fileId, base() -> { mode: "project" (the 3MF's own settings) | "presets", process, machine } }
 export function createProcessPanel(box, ctx) {
-  const state = { cat: null, base: {}, baseKey: "", overrides: {}, presets: [], loaded: "", open: false,
+  const state = { cat: null, base: {}, baseKey: "", overrides: {}, presets: [], loaded: "", open: !!ctx.reslice,
     tab: 0, advanced: false, filter: "", saving: false, error: "" };
   box.className = "field proc-field";
   box.innerHTML = `<span>Settings</span><div class="proc"><small class="muted">Loading settings...</small></div>`;
@@ -367,7 +367,7 @@ export function createProcessPanel(box, ctx) {
       return;
     }
     await refreshBase();
-    const want = remembered(ctx.printerId);
+    const want = ctx.reslice ? "" : remembered(ctx.printerId);
     if (want && state.presets.some((p) => p.name === want)) loadPreset(want);
     else render();
   })();

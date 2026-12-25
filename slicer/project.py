@@ -313,7 +313,10 @@ def copy_for_slicing(src: Path, dst: Path, process: dict | None = None,
         except ValueError:
             settings = None
         if isinstance(settings, dict):
-            changed = pad_per_extruder(settings)
+            # A Bambu print package can contain the complete project. Never hand
+            # the old toolpaths to the CLI when building its editable input.
+            sliced = any(n.lower().endswith(".gcode") for n in zin.namelist())
+            changed = pad_per_extruder(settings) or sliced
             if filaments and pad_filaments(settings, filaments, filament_keys, nozzles):
                 changed = True
             # Colours of the loaded spools (per filament; "" keeps the
@@ -339,11 +342,25 @@ def copy_for_slicing(src: Path, dst: Path, process: dict | None = None,
             if changed:
                 with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
                     for item in zin.infolist():
+                        if sliced and item.filename.lower().endswith((".gcode", ".gcode.md5", "/slice_info.config")):
+                            continue
                         data = zin.read(item)
+                        if sliced and (item.filename == MODEL_SETTINGS or item.filename.endswith(".rels")):
+                            root = ET.fromstring(data)
+                            removed = False
+                            for parent in root.iter():
+                                for child in list(parent):
+                                    if child.get("key") == "gcode_file" or child.get("Target", "").lower().endswith(".gcode"):
+                                        parent.remove(child)
+                                        removed = True
+                            if removed:
+                                data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
                         if item.filename == SETTINGS:
                             data = json.dumps(settings, indent=4).encode()
                         zout.writestr(item, data)
                 return
+        if any(n.lower().endswith(".gcode") for n in zin.namelist()):
+            raise ValueError("Missing project settings. Slice the original STL or project instead.")
     dst.write_bytes(src.read_bytes())
 
 

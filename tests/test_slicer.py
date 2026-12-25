@@ -759,3 +759,45 @@ def test_ooze_prevention_dropped_on_single_nozzle_ams():
     job.warnings = []
     service.drop_toolchanger_only(job, {"single_extruder_multi_material": "0"}, process)
     assert process["ooze_prevention"] == "1" and not job.warnings
+
+def test_edit_slice_strips_toolpaths_and_keeps_model(svc, tmp_path):
+    src = make_3mf(svc / "sliced/Frame_P1S.gcode.3mf", {"wall_loops": "2", "filament_colour": ["#ffffff"]})
+    with zipfile.ZipFile(src, "a") as z:
+        z.writestr("Metadata/plate_1.gcode", "old")
+        z.writestr("Metadata/plate_1.gcode.md5", "checksum")
+        z.writestr("Metadata/slice_info.config", "<config/>")
+    assert service.library_path("sliced/Frame_P1S.gcode.3mf") == src
+    dest = tmp_path / "edited.3mf"
+    project.copy_for_slicing(src, dest, overrides={"wall_loops": "3", "outer_wall_speed": "160"},
+                             temps=[{"textured_plate_temp": 57}])
+    with zipfile.ZipFile(dest) as z:
+        assert z.read("3D/3dmodel.model") == b"<model/>"
+        assert not any("gcode" in n or "slice_info" in n for n in z.namelist())
+        settings = json.loads(z.read(project.SETTINGS))
+        assert settings["wall_loops"] == "3" and settings["outer_wall_speed"] == "160"
+        assert settings["textured_plate_temp"] == ["57"]
+
+
+@pytest.mark.parametrize("printer", ["p1s", "u1"])
+def test_edit_slice_preserves_previous_outputs(svc, tmp_path, printer):
+    src = make_3mf(svc / "Kit/sliced/Frame_P1S.gcode.3mf", {})
+    original = src.read_bytes()
+    out = tmp_path / "output"
+    out.mkdir()
+    (out / "result.gcode.3mf").write_bytes(b"new")
+    for n in (1, 2):
+        (out / f"plate_{n}.gcode").write_bytes(b"new")
+    job = service.Job("job", str(src), printer, "project", save_copy=True)
+    for revision in (1, 2):
+        files = service.publish(job, service.PRINTERS[printer], src, out)
+        assert files and all(f"Frame - edit {revision}_" in f for f in files)
+    assert src.read_bytes() == original
+    assert len(list(src.parent.glob("*edit*"))) == (2 if printer == "p1s" else 4)
+
+
+def test_edit_slice_forwards_copy(app_client):
+    c, fake = app_client
+    sliced = _file(c, "sliced3mf")
+    body = {"file_id": sliced["id"], "printer": "p1s", "mode": "project", "save_copy": True}
+    assert c.post("/api/slicer/jobs", json=body).status_code == 200
+    assert fake.calls[-1][2]["json"]["save_copy"] is True

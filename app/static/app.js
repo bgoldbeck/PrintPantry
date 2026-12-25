@@ -468,7 +468,7 @@ function plateHtml(f, p, count, fallback) {
     </div></div>`;
 }
 
-function slicedFileHtml(f, fallback = "") {
+function slicedFileHtml(f, fallback = "", sources = []) {
   const count = (f.plates || []).length;
   const sub = [f.printer_model || "Unknown printer", f.slicer, fmtSize(f.size)].filter(Boolean).map(esc).join(" · ");
   return `<div class="file">
@@ -479,6 +479,9 @@ function slicedFileHtml(f, fallback = "") {
     <div class="file-sub">${sub}${f.error ? ` · <span style="color:#c0392b">${esc(f.error)}</span>` : ""}</div>
     ${(f.plates || []).length ? `<div class="plates">${f.plates.map((p) => plateHtml(f, p, count, fallback)).join("")}</div>` : ""}
     <div class="file-actions">
+      ${slicerPrinters().some((p) => p.id === f.printer) ? (f.kind === "sliced3mf" || sources.length
+        ? `<button type="button" class="small ghost" data-reslice="${f.id}">Edit &amp; re-slice</button>`
+        : '<small class="muted">Add the original STL or project 3MF to change print settings.</small>') : ""}
       ${canPrintOn(f.printer) ? `<button class="small" data-print="${f.id}" data-printer="${f.printer}">Print on ${esc(printer(f.printer)?.name || f.printer)}</button>
         <span class="print-state" data-print-state="${esc(f.printer)}">${stateBadge(printerById(f.printer))}</span>` : ""}
       <a class="button small ghost" href="${fileUrl(f.id, true)}">Download</a>
@@ -783,7 +786,7 @@ async function modelPage(id) {
   const printPanels = [...groups.entries()].filter(([, fs]) => fs.length).map(([pid, fs]) => {
     const p = printer(pid);
     return `<section class="panel"><h2>${p ? `<span class="badge printer" style="--c:${p.color}">${esc(p.name)}</span>` : "Other printers"}
-      <span class="n">${plural(fs.length, "file")}</span></h2>${filePicker(`print:${m.id}:${pid}`, fs, (f) => slicedFileHtml(f, plateFallback), "newest")}</section>`;
+      <span class="n">${plural(fs.length, "file")}</span></h2>${filePicker(`print:${m.id}:${pid}`, fs, (f) => slicedFileHtml(f, plateFallback, [...projects, ...rawStls]), "newest")}</section>`;
   }).join("");
 
   const cats = (LIB.categories || []);
@@ -865,6 +868,39 @@ async function modelPage(id) {
     const print = e.target.closest("[data-print]");
     if (print) {
       openPrintDialog(print.dataset.print, print.dataset.printer);
+      return;
+    }
+    const edit = e.target.closest("[data-reslice]");
+    if (edit) {
+      const output = sliced.find((x) => x.id === edit.dataset.reslice);
+      if (!output) return;
+      const again = (source) => openSliceDialog(source, output.printer, async (job) => {
+        await refreshLibrary();
+        const updated = await api(`/api/models/${m.id}`);
+        const result = updated.files.find((f) => f.path === job.outputs?.[0]);
+        if (result) PICKED.set(`print:${m.id}:${output.printer}`, result.id);
+        route();
+      }, { reslice: true, siblings: rawStls, alone: true });
+      if (output.kind === "sliced3mf") return again(output);
+      // Plain G-code has no editable geometry. Let the user confirm a source
+      // even on a name match, since the original plate may contain other STLs.
+      const choices = [...projects, ...rawStls];
+      const dlg = document.createElement("dialog");
+      dlg.className = "prompt-dialog";
+      const stem = sourceName(output.name).replace(/ - edit \d+$/, "").toLowerCase();
+      dlg.innerHTML = `<h2>Choose a source</h2><p>G-code only contains print instructions. Start with a project or STL and check the parts and settings before re-slicing.</p>
+        <select aria-label="Source file">${choices.map((f) =>
+          `<option value="${f.id}"${f.name.replace(/\.(stl|3mf)$/i, "").toLowerCase() === stem ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>
+        <div class="dialog-actions"><button class="ghost" data-cancel>Cancel</button><button data-edit>Edit settings</button></div>`;
+      document.body.appendChild(dlg);
+      dlg.onclose = () => dlg.remove();
+      dlg.querySelector("[data-cancel]").onclick = () => dlg.close();
+      dlg.querySelector("[data-edit]").onclick = () => {
+        const source = choices.find((x) => x.id === dlg.querySelector("select").value);
+        dlg.close();
+        if (source) again(source);
+      };
+      dlg.showModal();
       return;
     }
     const layers = e.target.closest("[data-layers]");
