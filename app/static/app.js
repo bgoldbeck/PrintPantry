@@ -23,6 +23,7 @@ import { costHtml, loadPricing, spoolsPage } from "./spools.js";
 import { settingsPage } from "./temps.js";
 import { usagePage } from "./usage.js";
 import { matchesPartQuery, pieceKey, sectionedGroups, stlStem, stlSubdir, UNSORTED } from "./parts.js";
+import { openPictures } from "./pictures.js";
 
 const view = document.getElementById("view");
 const statusEl = document.getElementById("status");
@@ -863,6 +864,14 @@ async function modelPage(id) {
   });
   hydrateStlCovers(view);
   historyCtx([m]).then((ctx) => historyPanel(document.getElementById("history"), m.id, ctx));
+  // A picture opens large over the page; Ctrl/middle click still opens the original in a tab.
+  view.querySelector(".gallery")?.addEventListener("click", (e) => {
+    const link = e.target.closest("a");
+    if (!link || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    openPictures(images.map((f) => ({ name: f.name, src: thumbUrl(f.id, { v: f.v, w: 1280 }) })),
+      [...link.parentElement.children].indexOf(link));
+  });
   // Selecting another tile replaces the file card, so handle its actions on the layout.
   view.querySelector(".model-layout").addEventListener("click", async (e) => {
     const print = e.target.closest("[data-print]");
