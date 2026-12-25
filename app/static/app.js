@@ -935,8 +935,11 @@ async function modelPage(id) {
     const b = e.target.closest("[data-slice]");
     if (!b) return;
     const f = m.files.find((x) => x.id === b.dataset.slice);
+    // A project 3MF holds several parts: with parts ticked, only those go on the plate.
+    const tickedIds = [...view.querySelectorAll("[data-tick]:checked")].map((x) => x.dataset.tick);
+    const only = f?.kind === "project3mf" ? rawStls.filter((x) => tickedIds.includes(x.id)) : [];
     if (f) openSliceDialog(f, b.dataset.printer, async () => { await refreshLibrary(); route(); },
-      { siblings: m.files.filter((x) => x.kind === "stl" && x.id !== f.id),
+      { only, siblings: m.files.filter((x) => x.kind === "stl" && x.id !== f.id),
         with: b.dataset.with ? b.dataset.with.split(",") : null,
         alone: !!b.dataset.alone });
   });

@@ -5,6 +5,7 @@ import { colorName, loadPrinters, printerById, stateBadge, watchToolheads } from
 import { createPartsViewer, createToolpathViewer, IDENTITY3, isIdentity, mulM, turnM } from "./viewer.js";
 import { createProcessPanel } from "./process.js";
 import { presetShort, processLabel } from "./presetnames.js";
+import { pickPieces, stlStem } from "./parts.js";
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -647,14 +648,18 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   }
   // What's on the plate, remembered per file in this browser.
   const PLATE_KEY = "pp.slice.plate";
+  // ctx.only: the STLs ticked on the model page when a project 3MF is sliced.
+  // Just those go on the plate, this time only (the file's remembered plate stays).
+  const only = !isStl && ctx.only?.length ? ctx.only : null;
   function savePlate() {
+    if (only) return;
     try {
       const all = JSON.parse(localStorage.getItem(PLATE_KEY) || "{}");
       all[file.id] = { together: [...objs.together], off: objs.items.filter(isOff).map((it) => it.key) };
       localStorage.setItem(PLATE_KEY, JSON.stringify(all));
     } catch { /* private mode */ }
   }
-  const savedPlate = saveCopy ? null : (() => { try { return JSON.parse(localStorage.getItem(PLATE_KEY) || "{}")[file.id] || null; } catch { return null; } })();
+  const savedPlate = saveCopy || only ? null : (() => { try { return JSON.parse(localStorage.getItem(PLATE_KEY) || "{}")[file.id] || null; } catch { return null; } })();
   if (savedPlate && !kit) savedPlate.together.filter((id) => siblings.some((x) => x.id === id)).forEach((id) => objs.together.add(id));
   // Parts of one Customize design ("Sign - custom - SignWhite.stl" with
   // "... - SignBase.stl") go on the plate together, in place, so the letters
@@ -1106,6 +1111,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     } else {
       objBox.innerHTML = `<div class="plate-head"><h3>Colours</h3>${together}</div>
         <div class="obj-preview" data-preview title="Build plate${BEDS[printerId] ? ` (${BEDS[printerId].join(" × ")} mm)` : ""}. Drag to turn, scroll to zoom${many ? ", click a piece to colour it" : ""}. The slicer centres the model, or lays pieces out when they print separately or as copies."><small class="muted">Loading preview...</small></div>
+        ${objs.onlyNote || ""}
         <small class="muted">Layout only. <button type="button" class="link-btn" data-plate-layers>Preview layers</button> to see skin, walls and infill.</small>
         <div data-obj-dynamic>${dynamic}</div>`;
       objBox.querySelector("[data-plate-layers]").onclick = () => $("[data-trial]").click();
@@ -1169,6 +1175,22 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const loaded = loadedCount();
     for (const it of objs.items) {
       if (it.key.startsWith("f") && !(it.key in objs.assign)) objs.assign[it.key] = kit ? 1 : ((it.extruder - 1) % loaded) + 1;
+    }
+    if (only && !objs.restored) {
+      objs.restored = true;
+      const names = (list) => list.map(stlStem).join(", ");
+      const { off, missing } = pickPieces(objs.items, only.map((x) => x.name));
+      if (missing.length === only.length) {
+        objs.onlyNote = `<div class="notice warn">Couldn't find ${esc(names(missing))} by name in this file, so everything in it is on the plate. Use ✕ to leave pieces off.</div>`;
+      } else {
+        off.forEach((key) => (objs.assign[key] = 0));
+        objs.onlyNote = `<small class="muted">Only your ticked parts are on the plate: ${esc(names(only.map((x) => x.name)))}.${
+          missing.length ? ` ${esc(names(missing))} ${missing.length > 1 ? "aren't" : "isn't"} in this file, so ${missing.length > 1 ? "their STLs were" : "its STL was"} added.` : ""}</small>`;
+        if (missing.length) {
+          only.filter((x) => missing.includes(x.name)).forEach((x) => objs.together.add(x.id));
+          return loadObjects();
+        }
+      }
     }
     if (savedPlate && !objs.restored) {
       objs.restored = true;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupStls, matchesPartQuery, naturalCompare, stlStem, stlSubdir } from "../app/static/parts.js";
+import { groupStls, matchesPartQuery, naturalCompare, pickPieces, stlStem, stlSubdir } from "../app/static/parts.js";
 
 const file = (name, subdir = "") => ({
   id: name.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
@@ -136,4 +136,18 @@ test("matchesPartQuery requires all space-separated tokens across name and subdi
   assert.equal(matchesPartQuery(f, "Heavy Load", "spool 60"), true);
   assert.equal(matchesPartQuery(f, "Heavy Load", "heavy disc"), true);
   assert.equal(matchesPartQuery(f, "Heavy Load", "spool 55"), false);
+});
+
+test("pickPieces leaves off everything but the ticked parts", () => {
+  const items = ["Frame", "Hub lid", "Strap"].map((name, i) => ({ key: `o${i}`, name }));
+  assert.deepEqual(pickPieces(items, ["Frame.stl"]), { off: ["o1", "o2"], missing: [] });
+  assert.deepEqual(pickPieces(items, ["Hub_lid.stl", "Strap.stl"]), { off: ["o0"], missing: [] });
+  assert.deepEqual(pickPieces(items, ["Frame.stl", "Frame loose.stl"]), { off: ["o1", "o2"], missing: ["Frame loose.stl"] });
+});
+
+test("pickPieces needs the whole name, and knows parts and copies", () => {
+  const items = ["Pen fit test - strap", "Sign · Text", "Sign · Base", "Clip (2)"].map((name, i) => ({ key: `o${i}`, name }));
+  assert.deepEqual(pickPieces(items, ["Strap.stl"]).missing, ["Strap.stl"]);
+  assert.deepEqual(pickPieces(items, ["Sign.stl"]).off, ["o0", "o3"]);
+  assert.deepEqual(pickPieces(items, ["Text.stl", "Clip.stl"]).off, ["o0", "o2"]);
 });

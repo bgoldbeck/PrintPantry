@@ -16,6 +16,27 @@ export const stlStem = (name) => String(name ?? "").replace(/\.stl$/i, "");
 export const naturalCompare = (a, b) =>
   String(a ?? "").localeCompare(String(b ?? ""), undefined, { numeric: true, sensitivity: "base" });
 
+const pieceKey = (name) => stlStem(String(name ?? "").trim()).replace(/[\s_]+/g, " ").trim().toLowerCase();
+
+/**
+ * Which pieces of a project 3MF are the ticked STLs? `items` are the slicer's
+ * pieces ("Object" or "Object · Part"), `stems` the ticked STL names.
+ * Names must match whole ("Strap" is not "Pen fit test - strap"); a copy's
+ * "(2)" is ignored. Returns the pieces to leave off and the names not found.
+ */
+export function pickPieces(items, stems) {
+  const wanted = new Map(stems.map((s) => [pieceKey(s), s]));
+  const found = new Set();
+  const off = items.filter((it) => {
+    const segs = String(it.name ?? "").split(" · ");
+    const names = [segs.join(" "), segs[0], segs[segs.length - 1]].map(pieceKey);
+    const hits = [...names, ...names.map((n) => n.replace(/ ?\(\d+\)$/, ""))].filter((n) => wanted.has(n));
+    hits.forEach((n) => found.add(n));
+    return !hits.length;
+  }).map((it) => it.key);
+  return { off, missing: [...wanted].filter(([k]) => !found.has(k)).map(([, s]) => s) };
+}
+
 /** Folder inside the model directory, skipping type-only folders like `stls/`. */
 export function stlSubdir(file, modelPath) {
   const path = String(file?.path ?? "");
