@@ -682,10 +682,62 @@ export function sendHtml(p) {
   return "";
 }
 
-function cardBody(p, local, last) {
+// ---------------------------------------------------------------- picture of the print
+// The library file behind the printer's current job. Null for a file we don't
+// have, or one sliced again since the print started (it may look different).
+export const jobSource = (st, last) => (last && st.file && last.job_file === st.file && !last.replaced ? last : null);
+
+// {file filament: colour of the spool that prints it}, else the sliced colour.
+export function jobColours(st, src) {
+  const out = { ...src.colors };
+  for (const [slot, head] of Object.entries(src.tool_map || {})) {
+    const h = (st.toolheads || []).find((t) => t.index === head);
+    if (h?.color && h.loaded !== false) out[slot] = h.color;
+  }
+  return out;
+}
+
+const jobPictures = new Map(); // file version + colours -> picture address ("" while drawing or if it can't be drawn)
+function jobPicture(st, src, onReady) {
+  const colours = jobColours(st, src);
+  const key = `${src.file_id}|${src.v}|${JSON.stringify(colours)}`;
+  if (!jobPictures.has(key)) {
+    jobPictures.set(key, "");
+    (async () => {
+      const res = await fetch(`/api/files/${encodeURIComponent(src.file_id)}/toolpath?plate=${src.plate || 1}`);
+      if (!res.ok) throw new Error(`toolpath ${res.status}`);
+      const { renderJobPicture } = await import("./viewer.js");
+      const blob = await renderJobPicture(await res.arrayBuffer(), colours);
+      if (!blob) throw new Error("no picture");
+      jobPictures.set(key, URL.createObjectURL(blob));
+      onReady?.();
+    })().catch((e) => {
+      console.warn("print picture failed", src.name, e);
+      setTimeout(() => { if (!jobPictures.get(key)) jobPictures.delete(key); }, 60000); // try again later
+    });
+  }
+  return jobPictures.get(key);
+}
+
+export function jobHtml(st, src, picture, progress) {
+  const name = st.file.replace(/\.(gcode\.3mf|gcode|bgcode|3mf)$/i, "").replace(/_(U1|P1S)$/i, "");
+  const link = src?.model_id ? `#/m/${encodeURIComponent(src.model_id)}` : "";
+  const img = picture ? `<img src="${esc(picture)}" alt="Preview of ${esc(name)}">` : "";
+  return `<div class="job${img ? " with-pic" : ""}">
+      ${img ? (link ? `<a class="job-pic" href="${link}" title="Open ${esc(src.model_name || name)}">${img}</a>` : `<div class="job-pic">${img}</div>`) : ""}
+      <div class="job-text">
+        <div class="job-file" title="${esc(st.file)}">${esc(name)}</div>
+        ${src?.model_name && src.model_name !== name ? `<div class="job-model">${esc(src.model_name)}</div>` : ""}
+        ${progress}
+      </div>
+    </div>`;
+}
+
+function cardBody(p, local, last, onPicture) {
   const st = p.status;
   if (!p.configured) return `<p class="empty">${esc(p.setup_hint)}</p>`;
   const job = ["printing", "paused"].includes(st.state) || (st.file && ["complete", "cancelled", "failed", "error"].includes(st.state));
+  const src = job ? jobSource(st, last) : null;
   const pct = st.progress != null ? Math.round(st.progress * 100) : null;
   const facts = [
     st.layer != null && st.total_layers ? `Layer ${st.layer} / ${st.total_layers}` : "",
@@ -732,10 +784,8 @@ function cardBody(p, local, last) {
     ${plainMsg ? `<div class="notice error small-notice">${esc(st.message)}</div>` : ""}
     ${problems.map((x) => problemHtml(x, st)).join("")}
     ${repairLink(p, problems)}
-    ${job ? `<div class="job">
-        <div class="job-file" title="${esc(st.file)}">${esc(st.file)}</div>
-        ${pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div><div class="job-facts"><span><b>${pct}%</b></span>${facts}</div>` : ""}
-      </div>` : ""}
+    ${job ? jobHtml(st, src, src && jobPicture(st, src, onPicture),
+      pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div><div class="job-facts"><span><b>${pct}%</b></span>${facts}</div>` : "") : ""}
     ${st.temps.length ? `<div class="temps">${tempsHtml(st)}</div>` : ""}
     ${st.toolheads.length ? `<div class="tools">${toolsHtml(st)}</div>` : ""}
     ${buttons.length ? `<div class="file-actions">${buttons.join("")}</div>` : ""}
@@ -848,15 +898,21 @@ export async function printersPage(view) {
     patchHtml(s, stateBadge(p));
     updateConnection(card, p);
     updateMaintenance(card, p);
-    patchHtml(card.querySelector("[data-body]"), cardBody(p, pending.get(p.id), lastFiles.get(p.id)));
+    patchHtml(card.querySelector("[data-body]"), cardBody(p, pending.get(p.id), lastFiles.get(p.id), () => paint(latest.get(p.id))));
     // A print just ended or started: the "Reprint last" file may have changed.
-    if (seenState.has(p.id) && seenState.get(p.id) !== st.state) loadLast(p.id);
-    seenState.set(p.id, st.state);
+    const seen = `${st.state}|${st.file}|${p.sending?.state || ""}`;
+    if (seenState.has(p.id) && seenState.get(p.id) !== seen) loadLast(p.id);
+    // The history row can land a moment after the print starts.
+    else if (["printing", "paused"].includes(st.state) && !jobSource(st, lastFiles.get(p.id))
+        && Date.now() - (lastTry.get(p.id) || 0) > 20000) loadLast(p.id);
+    seenState.set(p.id, seen);
   }
   // Newest print per printer whose file is still in the library, for "Reprint last".
   const lastFiles = new Map();
   const seenState = new Map();
+  const lastTry = new Map();
   async function loadLast(id) {
+    lastTry.set(id, Date.now());
     try {
       const { last } = await api(`/api/history/last?printer=${encodeURIComponent(id)}`);
       if (last) lastFiles.set(id, last); else lastFiles.delete(id);

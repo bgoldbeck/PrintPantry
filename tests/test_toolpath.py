@@ -211,3 +211,12 @@ def test_detailed_types_dimensions_and_nominal_statistics(tmp_path):
         if kind == "Sparse infill":
             assert dimensions == (67, 22)
     assert names.count("Seams") == 1
+
+
+@pytest.mark.parametrize("tag", [";TYPE:", "; FEATURE: "])
+def test_purge_line_is_left_out(tmp_path, tag):
+    p = tmp_path / "c.gcode"
+    p.write_text(f"G90\nM83\nT0\n{tag}Custom\nG1 Z0.2\nG1 X0 Y0\nG1 X200 Y0 E9\n"
+                 f"{tag}Outer wall\nG1 X50 Y50\nG1 X60 Y50 E1\n")
+    _, segs = toolpath.parse(p)
+    assert segs == {0: [50, 50, 0.2, 60, 50, 0.2]}

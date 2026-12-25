@@ -1012,6 +1012,57 @@ export function renderToolpathThumbnail(buffer, colours = {}, px = 384) {
   return job;
 }
 
+/** Picture of the running print for the Printers page: close-up, wide, and lit
+ *  by wall direction so the shape reads at a small size. Very dark filament is
+ *  lifted a little so its shape shows. */
+export function renderJobPicture(buffer, colours = {}, { width = 480, height = 360 } = {}) {
+  const job = queue.then(async () => {
+    if (!thumbRenderer) {
+      thumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    }
+    const { parts, maxZ } = parseToolpath(buffer);
+    if (!parts.some((p) => p.pos.length)) throw new Error("Nothing printed on this plate");
+    const scene = new THREE.Scene();
+    const lines = toolpathLines(parts, scene);
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10000);
+    camera.position.set(1500, 1300, 1900);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    // Fit the frame to the lines themselves, as seen by the camera.
+    const e = camera.matrixWorldInverse.elements;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const c = new THREE.Color(), white = new THREE.Color("#fff");
+    for (const l of lines) {
+      c.set(colours[l.userData.tool] || "#e9a23b").lerp(white, 0.06);
+      const pos = l.geometry.attributes.position.array, col = l.geometry.attributes.color.array;
+      for (let k = 0; k < pos.length; k += 6) {
+        const dx = pos[k + 3] - pos[k], dz = pos[k + 5] - pos[k + 2];
+        const face = Math.abs(dx) / (Math.hypot(dx, dz) || 1); // 1 = wall facing the camera's right side
+        for (let i = k; i < k + 6; i += 3) {
+          const s = (0.6 + 0.4 * face) * (0.7 + 0.3 * (pos[i + 1] / maxZ));
+          col[i] = c.r * s; col[i + 1] = c.g * s; col[i + 2] = c.b * s;
+          const x = e[0] * pos[i] + e[4] * pos[i + 1] + e[8] * pos[i + 2];
+          const y = e[1] * pos[i] + e[5] * pos[i + 1] + e[9] * pos[i + 2];
+          x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        }
+      }
+    }
+    const half = Math.max((x1 - x0) / width, (y1 - y0) / height, 0.01) * 0.54;
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    Object.assign(camera, { left: mx - half * width, right: mx + half * width, top: my + half * height, bottom: my - half * height });
+    camera.updateProjectionMatrix();
+    thumbRenderer.setPixelRatio(1);
+    thumbRenderer.setSize(width, height, false);
+    thumbRenderer.setClearColor(0x000000, 0);
+    thumbRenderer.render(scene, camera);
+    const blob = await new Promise((res) => thumbRenderer.domElement.toBlob(res, "image/png"));
+    lines.forEach((l) => { l.geometry.dispose(); l.material.dispose(); });
+    return blob;
+  });
+  queue = job.catch(() => {});
+  return job;
+}
+
 function addToolpathControls(viewer, parts, lines, layers, setTopView) {
   const panel = document.createElement("div");
   panel.className = "toolpath-controls";

@@ -204,6 +204,9 @@ def test_last_file_for_reprint(happ, hfake):
     last = happ.get("/api/history/last", params={"printer": "u1"}).json()["last"]
     assert last["file_id"] == f["id"] and last["name"] == f["name"] and last["model_id"] == m["id"]
     assert last["tool_map"]["0"] == 1
+    # what the Printers page needs for the picture of the print
+    assert last["job_file"] == f["name"] and last["model_name"] == m["name"] and last["plate"] == 1
+    assert last["v"] and last["colors"] and last["replaced"] is False
     assert happ.get("/api/history/last", params={"printer": "p1s"}).json() == {"last": None}
 
 

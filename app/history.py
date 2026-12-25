@@ -294,9 +294,17 @@ class History:
             if not f or f.kind not in ("gcode", "sliced3mf"):
                 continue
             row = self._row(r)
+            model = lib.models.get(row["model_id"])
+            plates = f.info.plates if f.info else []
             return {
                 "print_id": row["id"], "file_id": f.id, "name": f.name, "model_id": row["model_id"],
                 "started": row["started"], "status": row["status"], "tool_map": row["tool_map"],
+                # For the picture of the print on the Printers page.
+                "job_file": row["file"], "model_name": model.name if model else "",
+                "v": f.version, "plate": plates[0].index if plates else 1,
+                "colors": {fl["slot"]: fl["color"] for fl in row["filament"] if fl.get("slot") is not None},
+                # Sliced again since: the file no longer shows what was printed.
+                "replaced": bool(row["started"] and f.mtime > row["started"]),
             }
         return None
 

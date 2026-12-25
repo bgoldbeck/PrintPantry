@@ -29,7 +29,7 @@ import zipfile
 from collections import defaultdict
 from pathlib import Path
 
-VERSION = 2  # bump when parsing changes, so cached toolpaths are made again
+VERSION = 3  # bump when parsing changes, so cached toolpaths are made again
 SCALE = 20  # 1/20 mm per int16 step: +-1638 mm range
 MAX_SEGMENTS = 400_000
 MAX_DETAILED_SEGMENTS = 2_000_000
@@ -42,6 +42,7 @@ _LAYER_HEIGHT = re.compile(r"^(?:Z|Z_HEIGHT)\s*:\s*(.+)$", re.IGNORECASE)
 _AMS_LOAD = re.compile(r"M620\s+S(\d+)A")
 _SEGMENT = struct.Struct("<6h")
 _INDEX = struct.Struct("<I")
+_FEATURE = re.compile(r";\s*(?:TYPE|FEATURE)\s*:\s*(.*)")  # Orca writes TYPE, Bambu FEATURE
 _DIMENSIONS = {"WIDTH": 0, "LINE_WIDTH": 0, "HEIGHT": 1, "LAYER_HEIGHT": 1}
 
 _LINE_TYPES = {
@@ -140,8 +141,8 @@ def parse(path: Path, plate: int = 1) -> tuple[tuple[float, float, float, float]
             if raw[0] == ";":
                 if len(header) < 4000:
                     header.append(raw)
-                if raw.startswith(";TYPE:"):
-                    custom = raw[6:].strip() == "Custom"  # start/end G-code purge lines
+                if m := _FEATURE.match(raw):
+                    custom = m.group(1).strip() == "Custom"  # start/end G-code purge lines
                 continue
             line = raw.split(";", 1)[0].strip()
             if not line:
