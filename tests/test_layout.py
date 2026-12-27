@@ -57,6 +57,8 @@ def test_brim_and_clearance_from_presets():
     assert L.brim({"brim_type": "outer_only", "brim_width": "5", "brim_object_gap": "0.1"}) == 5.1
     assert L.brim({"brim_type": "no_brim", "brim_width": "5"}) == 0
     assert L.clearance({"extruder_clearance_radius": ["57"], "extruder_clearance_height_to_rod": "36"})["radius"] == 57
+    # Bambu P1S: only the older name for the radius
+    assert L.clearance({"extruder_clearance_max_radius": "68", "extruder_clearance_height_to_rod": "34"})["radius"] == 68
     assert L.bed_of({"printable_area": ["0x0", "270x0", "270x270", "0x270"]}) == (0, 0, 270, 270)
 
 

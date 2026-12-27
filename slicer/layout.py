@@ -151,6 +151,8 @@ def clearance(machine: dict, process: dict | None = None) -> dict:
             if key in src:
                 return _num(src[key], default)
         return default
-    return {"radius": get("extruder_clearance_radius", 45.0),
+    # Bambu's presets still use the radius's older name; OrcaSlicer reads it as
+    # the same setting, so a smaller guess here gets copies it then refuses.
+    return {"radius": get("extruder_clearance_radius", get("extruder_clearance_max_radius", 65.0)),
             "rod": get("extruder_clearance_height_to_rod", 40.0),
             "lid": get("extruder_clearance_height_to_lid", 120.0)}

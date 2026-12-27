@@ -946,7 +946,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   // "Print by object": each copy (object) printed whole, one after another;
   // then they need the toolhead's clearance around them, so fewer fit.
   const bedSize = () => o.bed?.size || BEDS[printerId];
-  const clearance = () => o.bed?.clearance || { radius: 45, rod: 40 };
+  const clearance = () => o.bed?.clearance || { radius: 73, rod: 27 };
   const byObject = () => panel?.value("print_sequence") === "by object";
   const copyGap = () => (byObject() ? Math.max(8, clearance().radius + 1) : 8);
   // Tallest object (mm): by object, only one may be taller than the gantry.
@@ -968,16 +968,24 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     const tall = byObj ? heights.filter((h) => h > cl.rod).length : 0;
     objs.max = tall ? 1 : maxCopies(footprints(groupsOf()), bed, copyGap());
     if (objs.copies > objs.max) objs.copies = objs.max;
+    // By layer needs no toolhead room, so it's the way to more copies.
+    const byLayer = byObj ? maxCopies(footprints(groupsOf()), bed, 8) : 0;
+    const limit = `${Math.round(cl.rod * 10) / 10} mm`;  // 27.5, not a rounded 28
+    const more = byLayer > objs.max
+      ? ` <button type="button" class="link-btn" data-bylayer title="Unticks Print by object: all copies print together, layer by layer">Print by layer</button> to fit up to ${byLayer}.` : "";
     const note = !byObj ? ""
-      : tall ? `Taller than the ${mm(cl.rod)} mm the gantry clears (${mm(Math.max(...heights))} mm), so only one copy can print by object.${tall > 1 ? " Several pieces are that tall: slice by layer instead." : ""}`
-      : `Each copy prints whole, one after another, with ${mm(copyGap())} mm around it for the toolhead.`;
+      : tall > 1 ? `Several pieces are over ${limit}, the tallest this printer can move past, so they can't print one at a time.${more}`
+      : tall ? `Only 1 copy by object: this part is ${Math.round(Math.max(...heights) * 10) / 10} mm tall and the printhead clears ${limit}.${more}`
+      : `Each copy prints whole, one after another, with ${mm(copyGap())} mm around it for the toolhead.${more}`;
     box.innerHTML = `<div class="field"><span>Copies</span><div class="copies">
       <input type="number" data-copy min="1" max="${objs.max}" value="${objs.copies}" aria-label="Copies">
       <button type="button" class="ghost" data-copy-max${objs.max < 2 ? " disabled" : ""}>Max (${objs.max})</button>
       <label class="check" title="Each object (or copy) is printed whole before the next starts: no travel between pieces on every layer, less stringing, and one failed copy doesn't spoil the rest. They need room around them for the toolhead, so fewer fit. Also lets one piece be solid black and another solid white with no colour changes between layers."><input type="checkbox" data-byobj${byObj ? " checked" : ""}> Print by object</label>
-      </div>${note ? `<small class="hint">${esc(note)}</small>` : ""}</div>`;
+      </div>${note ? `<small class="hint">${note}</small>` : ""}</div>`;
     const byBox = box.querySelector("[data-byobj]");
     byBox.onchange = () => { panel?.set("print_sequence", byBox.checked ? "by object" : "by layer"); renderCopies(); paintObjects(); };
+    const layerBtn = box.querySelector("[data-bylayer]");
+    if (layerBtn) layerBtn.onclick = () => { byBox.checked = false; byBox.onchange(); $("[data-copy]")?.focus(); };
     const input = box.querySelector("[data-copy]");
     const set = (n) => {
       objs.copies = Math.max(1, Math.min(objs.max, Math.round(Number(n)) || 1));
