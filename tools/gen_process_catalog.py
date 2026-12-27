@@ -6,7 +6,11 @@ labels, tooltips, units, limits and choices from PrintConfig.cpp.
 
     curl -LO https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/v2.4.2/src/libslic3r/PrintConfig.cpp
     curl -LO https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/v2.4.2/src/slic3r/GUI/Tab.cpp
-    python tools/gen_process_catalog.py PrintConfig.cpp Tab.cpp v2.4.2
+    curl -LO https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/v2.4.2/src/libslic3r/PrintConfig.hpp
+    python tools/gen_process_catalog.py PrintConfig.cpp Tab.cpp PrintConfig.hpp v2.4.2
+
+PrintConfig.hpp says which settings an object or a part can have of its own
+("scope": "object" or "part"); the rest count for the whole plate.
 """
 
 from __future__ import annotations
@@ -131,7 +135,18 @@ def parse_tab(src: str) -> list[dict]:
     return tabs
 
 
-def build(defs: dict, layout: list[dict], version: str) -> dict:
+def parse_scopes(src: str) -> dict[str, str]:
+    """Setting -> "part" (PrintRegionConfig: walls, infill, speeds) or "object"
+    (PrintObjectConfig: layer height, brim, supports)."""
+    out = {}
+    for name, scope in (("PrintObjectConfig", "object"), ("PrintRegionConfig", "part")):
+        m = re.search(r"PRINT_CONFIG_CLASS_\w*DEFINE\w*\(\s*" + name + r"\s*,(.*?)\n\)", src, re.S)
+        for key in re.findall(r"\(\(\s*Config\w+(?:<[^>]*>)?\s*,\s*(\w+)\s*\)\)", m.group(1)):
+            out[key] = scope
+    return out
+
+
+def build(defs: dict, layout: list[dict], version: str, scopes: dict[str, str]) -> dict:
     out = {"orca": version, "tabs": []}
     seen = set()
     for tab in layout:
@@ -151,6 +166,9 @@ def build(defs: dict, layout: list[dict], version: str) -> dict:
                     o["list"] = True
                 if d["mode"] != "comSimple" and key not in BASIC:
                     o["advanced"] = True
+                # Which filament something prints from is picked per slice.
+                if key in scopes and not re.search(r"_filament(_id)?$", key):
+                    o["scope"] = scopes[key]
                 for f in ("tooltip", "sidetext", "min", "max"):
                     if d.get(f) not in (None, ""):
                         o["unit" if f == "sidetext" else f] = d[f]
@@ -168,10 +186,10 @@ def build(defs: dict, layout: list[dict], version: str) -> dict:
 
 
 def main():
-    pc, tab, version = sys.argv[1], sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else "")
+    pc, tab, hpp, version = sys.argv[1], sys.argv[2], sys.argv[3], (sys.argv[4] if len(sys.argv) > 4 else "")
     defs = parse_defs(Path(pc).read_text(encoding="utf-8"))
     layout = parse_tab(Path(tab).read_text(encoding="utf-8"))
-    cat = build(defs, layout, version)
+    cat = build(defs, layout, version, parse_scopes(Path(hpp).read_text(encoding="utf-8")))
     OUT.write_text(json.dumps(cat, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     n = sum(len(g["options"]) for t in cat["tabs"] for g in t["groups"])
     basic = sum(1 for t in cat["tabs"] for g in t["groups"] for o in g["options"] if not o.get("advanced"))

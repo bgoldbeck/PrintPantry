@@ -31,6 +31,9 @@ as a container on **TrueNAS SCALE**.
   project 3MFs made from it (any number): a 3MF belongs to an STL when the STL
   is named inside it, or when its file name starts with the STL's name
   (`clip.3mf`, `clip x4.3mf`). With one STL in a model, every 3MF belongs to it.
+* **Print settings** keeps what each part should be printed with (walls, infill,
+  brim, filament). Slicing uses them, and a .3mf download carries them. See
+  [docs/slicing.md](docs/slicing.md#print-settings-per-part).
 * **Create New Source** opens the STL in your desktop slicer so you can make a
   new project 3MF; **Open in ...** does the same for an existing 3MF. Pick
   Snapmaker Orca or Bambu Studio in the "Open in" menu; the choice is saved on

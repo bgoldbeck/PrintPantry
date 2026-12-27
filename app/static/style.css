@@ -1893,3 +1893,21 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
   .allparts-scene { height: 55dvh; }
   .allparts-side { border-left: 0; border-top: 1px solid var(--line); max-height: none; }
 }
+
+/* Print settings of a part (partsettings.js) */
+.print-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: .92rem; }
+.ps-text { flex: 1 1 240px; min-width: 0; }
+.ps-title { font-weight: 700; margin-right: 6px; }
+.ps-text b, .own-settings li b { color: var(--accent); font-weight: 600; }
+.ps-note { display: block; color: var(--ink-2); }
+.part-tag[hidden] { display: none; }
+dialog.part-settings-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
+.part-settings-dialog h2 { margin-bottom: 4px; }
+.part-settings-dialog .field input[type="text"], .ps-find { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
+.ps-common, .ps-found { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.ps-found button { text-align: left; }
+.ps-found small { color: var(--ink-2); font-weight: 500; }
+.own-settings { min-width: 0; font-size: .92rem; }
+.own-settings ul { margin: 4px 0 0; padding-left: 18px; }
+.own-settings .notice { padding: 8px 12px; margin: 8px 0 0; }
+.own-settings ul.off { opacity: .5; text-decoration: line-through; }

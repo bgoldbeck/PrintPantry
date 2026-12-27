@@ -6,6 +6,7 @@ import { createPartsViewer, createToolpathViewer, IDENTITY3, isIdentity, mulM, t
 import { createProcessPanel } from "./process.js";
 import { pickPreset, presetShort, processLabel } from "./presetnames.js";
 import { pickPieces, pieceKey, stlStem } from "./parts.js";
+import { hasSettings, sameMaterial, settingLabel, summaryHtml } from "./partsettings.js";
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -355,6 +356,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
             ${Object.keys(o.calibrated || {}).length ? `<div class="field"><span></span><small class="hint">✓ = uses the flow ratio you calibrated on the Printers page.</small></div>` : ""}
           </div>
           <div data-temps></div>
+          <div data-own></div>
           <div data-process-panel></div>
           <div class="field-pair"><label class="field" title="The printer stops before printing each of these layers (layer numbers as OrcaSlicer's preview and the printer's screen show them, counting from 1), so you can swap filament or drop in magnets or nuts. Resume on the printer. P1S uses M400 U1, U1 uses its pause (M600).">
             <span>Pauses</span><input type="text" data-pauses inputmode="numeric" placeholder="Pause at layers, e.g. 12, 30" aria-label="Pause at layers" autocomplete="off"></label>${plates}</div>
@@ -435,6 +437,44 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       check();
     }));
   }
+  // Print settings saved for the parts on the plate (the model page's "Print
+  // settings"). Each goes on its own part, over the settings below.
+  const own = { byId: {}, use: true, seq: 0 };
+  const plateIds = () => [...new Set([file.id, ...objs.together])];
+  const ownList = () => plateIds().filter((id) => hasSettings(own.byId[id]))
+    .map((id) => ({ s: own.byId[id], name: (id === file.id ? file : siblings.find((x) => x.id === id))?.name || "" }));
+  const ownSets = () => (own.use ? ownList().map((x) => x.s.overrides || {}) : []);
+  async function loadOwn() {
+    try { own.byId = await api(`/api/print-settings?ids=${encodeURIComponent(plateIds().join(","))}`); } catch { own.byId = {}; }
+    await renderOwn();
+  }
+  async function renderOwn() {
+    const box = $("[data-own]"), list = ownList(), seq = ++own.seq;
+    if (!box) return;
+    if (!list.length) { box.innerHTML = ""; return; }
+    const rows = await Promise.all(list.map(async ({ s, name }) => `<li>${plateIds().length > 1 ? `${esc(stlStem(name))}: ` : ""}${await summaryHtml(s)}${
+      s.note ? `<small class="ps-note">${esc(s.note)}</small>` : ""}</li>`));
+    // The part's value wins, so say so when the same setting was changed below.
+    let changed = {};
+    try { changed = panel?.overrides() || {}; } catch { /* a value being typed */ }
+    const both = Object.keys(changed).filter((k) => list.some(({ s }) => k in (s.overrides || {})));
+    const names = await Promise.all(both.map(settingLabel));
+    const used = usedSlots();
+    const types = slots.map((x, i) => (!used || used.has(i + 1)
+      ? (mode() === "presets" && (o.filaments[machineSel.value] || []).find((f) => f.name === filSels()[i]?.value)?.type) || loadedType(i) || x.type || "" : "")).filter(Boolean);
+    const wrong = [...new Set(list.map(({ s }) => s.filament).filter((f) => f && types.length && !types.some((t) => sameMaterial(f, t))))];
+    if (seq !== own.seq) return;
+    box.innerHTML = `<div class="field"><span>Part settings</span><div class="own-settings">
+      <label class="check"><input type="checkbox" data-use-own${own.use ? " checked" : ""}> Use the settings saved for ${plateIds().length > 1 ? "each part" : "this part"}</label>
+      <ul class="${own.use ? "" : "off"}">${rows.join("")}</ul>
+      ${own.use && names.length ? `<small class="hint">${esc(names.join(", "))}: also changed below. The part's own value is used. Untick this to use yours.</small>` : ""}
+      ${wrong.length ? `<div class="notice warn">Meant for ${esc(wrong.join(" and "))}, but this prints with ${esc([...new Set(types)].join(" and "))}.</div>` : ""}</div></div>`;
+    box.querySelector("[data-use-own]").onchange = (e) => {
+      own.use = e.target.checked;
+      renderOwn();
+      if (objs.items.length) { renderCopies(); paintObjects(); }
+    };
+  }
   const presetsBox = $("[data-presets]"), warnBox = $("[data-warn]"), progress = $("[data-progress]");
   const go = $("[data-go]");
   const isStl = proj.kind === "stl";
@@ -489,6 +529,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     processSel.closest(".field").querySelector("span").textContent = author() ? "Base preset" : "Process";
     panel?.refresh();
     renderTemps();
+    renderOwn();
     if (!usePresets) { warnBox.innerHTML = ""; return; }
     const fils = o.filaments[machineSel.value] || [];
     const cold = filSels().map((s, i) => [i, fils.find((f) => f.name === s.value)])
@@ -663,6 +704,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   let lastSeq = null;
   panel.onChange = () => {
     renderPrime();
+    renderOwn();
     const v = [panel.value("print_sequence"), brimMargin(), JSON.stringify(brimSpec())].join("|");
     if (v === lastSeq) return;
     lastSeq = v;
@@ -833,22 +875,27 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   }
   // mm a brim adds around each piece (same as layout.brim in the slicer).
   function brimMargin() {
-    const kind = panel?.value("brim_type") || "auto_brim";
-    if (["no_brim", "inner_only", "brim_ears"].includes(kind)) return 0;
-    return Math.max(0, Number(panel?.value("brim_width")) || 0) + Math.max(0, Number(panel?.value("brim_object_gap")) || 0);
+    // The widest one: a part's own brim settings, or the plate's.
+    return Math.max(...[{}, ...ownSets()].map((s) => {
+      const value = (k) => s[k] ?? panel?.value(k);
+      if (["no_brim", "inner_only", "brim_ears"].includes(value("brim_type") || "auto_brim")) return 0;
+      return Math.max(0, Number(value("brim_width")) || 0) + Math.max(0, Number(value("brim_object_gap")) || 0);
+    }));
   }
   // What the plate preview draws as the brim (null: none outside the pieces).
   // "Auto" (Orca's default) is left out: the slicer works out its own width per
   // object from height, footprint and speed, and leaves it off most pieces, so
   // only a brim that was actually picked is drawn.
   function brimSpec() {
-    const kind = panel?.value("brim_type") || "auto_brim";
-    const width = Math.max(0, Number(panel?.value("brim_width")) || 0);
+    const mine = ownSets().find((s) => "brim_type" in s) || {};
+    const value = (k) => mine[k] ?? panel?.value(k);
+    const kind = value("brim_type") || "auto_brim";
+    const width = Math.max(0, Number(value("brim_width")) || 0);
     if (["no_brim", "inner_only", "auto_brim"].includes(kind) || !width) return null;
     return {
       kind, width,
-      gap: Math.max(0, Number(panel?.value("brim_object_gap")) || 0),
-      ears: Number(panel?.value("brim_ears_max_angle")) || 125,
+      gap: Math.max(0, Number(value("brim_object_gap")) || 0),
+      ears: Number(value("brim_ears_max_angle")) || 125,
     };
   }
   function footprints(groups) {
@@ -1219,7 +1266,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     renderOrient();
     let data;
     try {
-      data = await api(`/api/slicer/objects?${q}`);
+      [data] = await Promise.all([api(`/api/slicer/objects?${q}`), loadOwn()]);
     } catch (e) {
       if (siblings.length) objBox.innerHTML = `<div class="notice warn">Couldn't list the pieces: ${esc(e.message)}</div>`;
       syncRows();
@@ -1385,7 +1432,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       machine: machineSel.value, process: processSel.value, bed_type: bedSel.value,
       // An unused slot without a preset still needs one for the slicer to load.
       filaments: filSels().map((s) => s.value || filSels().find((x) => x.value)?.value || s.options[1]?.value || ""), plate: Number($("[data-plate]")?.value || 0),
-      overrides, author_profile: author(), auto_orient: !!objs.auto,
+      overrides, author_profile: author(), auto_orient: !!objs.auto, part_settings: own.use,
     };
     if (saveCopy) body.save_copy = true;
     if (!trial && $("[data-replace]")?.checked) body.replace_file = replaces.id;
