@@ -16,7 +16,7 @@ import time
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import (
@@ -55,6 +55,7 @@ from .wiki import make_router as wiki_router
 from .tags import Tags, clean_tag
 from .orientation import Orientations
 from .orientation import clean as clean_orientation
+from .part_settings import PartSettings, split_scopes
 
 log = logging.getLogger("printpantry")
 STATIC = Path(__file__).parent / "static"
@@ -91,6 +92,7 @@ def unchanged(request: Request, response: Response) -> Response:
 BUILD_ID = f"{time.time():.0f}"
 
 SLICERS = ("snapmaker", "bambu")
+READY = "ready-"  # a signed link to a part's 3MF with print settings, not the file itself
 
 
 class Prefs(BaseModel):
@@ -103,6 +105,15 @@ class TagsBody(BaseModel):
 
 class OrientationBody(BaseModel):
     matrix: list[float] | None = None
+
+
+class PrintSettingsBody(BaseModel):
+    """What a part should be printed with. ``clear`` forgets it (a part then
+    follows the model's settings, if it has them)."""
+    overrides: dict = {}
+    filament: str = ""
+    note: str = ""
+    clear: bool = False
 
 
 class RenameBody(BaseModel):
@@ -176,6 +187,7 @@ def create_app(
     auth = Auth(settings.password, settings.data)
     tags = Tags(store)
     orientations = Orientations(store)
+    part_settings = PartSettings(store)
     sections = Sections(store, settings.library)
     hub = printers or PrinterHub(settings.printers, data=settings.data)
     history = History(settings.data / "printpantry.db", settings.data / "history", hub,
@@ -456,6 +468,7 @@ def create_app(
         data = {**m.detail(), "tags": tags.get(m.id), "sections": sections.view(m)}
         saved = orientations.all()
         data["orientation"] = {f.id: saved[f.id] for f in m.files if f.id in saved}
+        data["print_settings"] = part_settings.view(m)
         source = read_source(m)
         if source:
             data["source"] = source
@@ -657,6 +670,7 @@ def create_app(
         ids = {make_id(old): make_id(new) for old, new in file_map.items()}
         history.migrate_ids({model_id: new_id}, ids)
         orientations.migrate(ids)
+        part_settings.migrate({**ids, model_id: new_id})
         thumbs = settings.data / "thumbs"
         for old, new in ids.items():
             for t in thumbs.glob(f"{old}-*.png"):
@@ -747,6 +761,7 @@ def create_app(
             new_rel = new_path.relative_to(root).as_posix()
             new_f_id = make_id(new_rel)
             orientations.migrate({file_id: new_f_id})
+            part_settings.migrate({file_id: new_f_id})
             owner = next((mm for mm in lib().models.values() if any(x.id == new_f_id for x in mm.files)), None)
             if owner:
                 old_key = sections._key(owner, f)
@@ -768,6 +783,7 @@ def create_app(
         check_writable(path.parent)
         path.unlink()
         orientations.set(file_id, None)
+        part_settings.forget(file_id)
         scanner.scan()
         return {"ok": True}
 
@@ -788,6 +804,50 @@ def create_app(
             return {"matrix": orientations.set(file_id, body.matrix)}
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
+
+    def own_settings(file_id: str) -> dict | None:
+        """A file's print settings: its own, else its model's."""
+        owner = next((m for m in lib().models.values() if any(f.id == file_id for f in m.files)), None)
+        return part_settings.of(file_id, owner.id if owner else "")
+
+    @app.get("/api/print-settings")
+    def get_print_settings(ids: str):
+        """{file id: its print settings} for the slice dialog (only those that have any)."""
+        found = {i: own_settings(i) for i in ids.split(",")[:64] if i}
+        return {i: s for i, s in found.items() if s}
+
+    @app.put("/api/files/{file_id}/print-settings")
+    def put_file_settings(file_id: str, body: PrintSettingsBody):
+        f, _ = resolve(file_id)
+        if f.kind not in ("stl", "project3mf"):
+            raise HTTPException(400, "Only STLs and project 3MFs have print settings")
+        part_settings.set(file_id, None if body.clear else body.model_dump(exclude={"clear"}))
+        return {"settings": own_settings(file_id)}
+
+    @app.put("/api/models/{model_id}/print-settings")
+    def put_model_settings(model_id: str, body: PrintSettingsBody):
+        """For every part of the model without settings of its own, also ones made later."""
+        if model_id not in lib().models:
+            raise HTTPException(404, "No such model")
+        return {"settings": part_settings.set(model_id, None if body.clear else body.model_dump(exclude={"clear"}))}
+
+    def ready_3mf(file_id: str) -> tuple[bytes, str]:
+        """The part as a 3MF for a desktop slicer, its print settings and way up in it."""
+        f, _ = resolve(file_id)
+        if f.kind not in ("stl", "project3mf"):
+            raise HTTPException(400, "Only STLs and project 3MFs can be downloaded with print settings")
+        turn = orientations.get(file_id) if f.kind == "stl" else None
+        data = slicer.raw("POST", "/ready", timeout=120, json={
+            "path": f.relpath, "orient": {f.relpath: turn} if turn else {},
+            "settings": split_scopes((own_settings(file_id) or {}).get("overrides"))})
+        return data, Path(f.name).stem + ".3mf"
+
+    @app.get("/api/files/{file_id}/ready")
+    def download_ready(file_id: str):
+        data, name = ready_3mf(file_id)
+        return Response(data, media_type="model/3mf", headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
     @app.put("/api/files/{file_id}/content")
     async def replace_file(file_id: str, request: Request):
@@ -886,6 +946,7 @@ def create_app(
             check_writable(path.parent)
             shutil.rmtree(path)
         tags.set(model_id, [])
+        part_settings.forget(model_id, *(f.id for f in m.files))
         scanner.scan()
         return {"ok": True}
 
@@ -927,13 +988,17 @@ def create_app(
         ))
 
     @app.post("/api/files/{file_id}/link")
-    def make_link(file_id: str):
+    def make_link(file_id: str, ready: bool = False):
         """A short-lived download URL a desktop slicer can fetch without logging in.
 
         The URL ends in a plain file name with no query string, because Snapmaker
         Orca names the downloaded file after the last part of the URL.
+        ``ready``: the 3MF with the part's print settings instead of the file.
         """
         f, _ = resolve(file_id)
+        if ready:
+            safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(f.name).stem).strip("_") or "model"
+            return {"path": f"/api/dl/{auth.link_token(READY + f.id)}/{safe}.3mf", "name": f.name}
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", f.name).strip("_") or "model.stl"
         return {"path": f"/api/dl/{auth.link_token(f.id)}/{safe}", "name": f.name}
 
@@ -942,6 +1007,9 @@ def create_app(
         file_id = auth.check_link(token)
         if not file_id:
             raise HTTPException(403, "This link has expired. Press the button again.")
+        if file_id.startswith(READY):
+            data, _ = ready_3mf(file_id.removeprefix(READY))
+            return Response(data, media_type="application/octet-stream")
         f, path = resolve(file_id)
         return FileResponse(path, media_type="application/octet-stream", filename=filename)
 
@@ -1211,7 +1279,8 @@ def create_app(
 
     app.include_router(slicer_router(slicer, resolve, scanner.scan, calib.flow_ratios,
                                      ProcessPresets(settings.data / "process-presets.json"),
-                                     hub=hub, on_start=history.record_start, orientation=orientations.get))
+                                     hub=hub, on_start=history.record_start, orientation=orientations.get,
+                                     part_settings=own_settings))
     from .temps import TempStore, make_router as temps_router
     app.include_router(temps_router(TempStore(settings.data / "temps.json"), slicer))
     app.include_router(calibration_router(calib, slicer, hub, settings.library, hub.starting, history=history))

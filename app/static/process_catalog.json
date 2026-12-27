@@ -11,6 +11,7 @@
        "key": "layer_height",
        "label": "Layer height",
        "type": "float",
+       "scope": "object",
        "tooltip": "Slicing height for each layer. Smaller layer height means more accurate and more printing time.",
        "unit": "mm",
        "min": 0
@@ -32,6 +33,7 @@
        "key": "line_width",
        "label": "Default",
        "type": "floatpct",
+       "scope": "object",
        "tooltip": "Default line width if other line widths are set to 0. If expressed as a %, it will be computed over the nozzle diameter.",
        "unit": "mm or %",
        "min": 0,
@@ -52,6 +54,7 @@
        "label": "Outer wall",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Line width of outer wall. If expressed as a %, it will be computed over the nozzle diameter.",
        "unit": "mm or %",
        "min": 0,
@@ -62,6 +65,7 @@
        "label": "Inner wall",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Line width of inner wall. If expressed as a %, it will be computed over the nozzle diameter.",
        "unit": "mm or %",
        "min": 0,
@@ -72,6 +76,7 @@
        "label": "Top surface",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Line width for top surfaces. If expressed as a %, it will be computed over the nozzle diameter.",
        "unit": "mm or %",
        "min": 0,
@@ -82,6 +87,7 @@
        "label": "Sparse infill",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Line width of internal sparse infill. If expressed as a %, it will be computed over the nozzle diameter.",
        "unit": "mm or %",
        "min": 0,
@@ -92,6 +98,7 @@
        "label": "Internal solid infill",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Line width of internal solid infill. If expressed as a %, it will be computed over the nozzle diameter.",
        "unit": "mm or %",
        "min": 0,
@@ -102,6 +109,7 @@
        "label": "Support",
        "type": "floatpct",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Line width of support. If expressed as a %, it will be computed over the nozzle diameter.",
        "unit": "mm or %",
        "min": 0,
@@ -112,6 +120,7 @@
        "label": "Bridge",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Line width of the Bridge. If expressed as a %, it will be computed over the nozzle diameter.\nRecommended to use with a higher Bridge density or Bridge flow ratio.\n\nThe maximum value is 100% or the nozzle diameter.\nIf set to 0, the line width will match the Internal solid infill width.",
        "unit": "mm or %",
        "min": 0,
@@ -126,6 +135,7 @@
        "key": "seam_position",
        "label": "Seam position",
        "type": "enum",
+       "scope": "object",
        "tooltip": "The start position to print each part of outer wall.",
        "choices": [
         [
@@ -155,6 +165,7 @@
        "label": "Staggered inner seams",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This option causes the inner seams to be shifted backwards based on their depth, forming a zigzag pattern."
       },
       {
@@ -162,6 +173,7 @@
        "label": "Seam gap",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\nThis amount can be specified in millimeters or as a percentage of the current extruder diameter. The default value for this parameter is 10%.",
        "unit": "mm or %",
        "min": 0
@@ -170,6 +182,7 @@
        "key": "seam_slope_type",
        "label": "Scarf joint seam (beta)",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Use scarf joint to minimize seam visibility and increase seam strength.",
        "choices": [
         [
@@ -190,12 +203,14 @@
        "key": "seam_slope_conditional",
        "label": "Conditional scarf joint",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Apply scarf joints only to smooth perimeters where traditional seams do not conceal the seams at sharp corners effectively."
       },
       {
        "key": "scarf_angle_threshold",
        "label": "Conditional angle threshold",
        "type": "int",
+       "scope": "part",
        "tooltip": "This option sets the threshold angle for applying a conditional scarf joint seam.\nIf the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°.",
        "unit": "°",
        "min": 0,
@@ -206,6 +221,7 @@
        "label": "Conditional overhang threshold",
        "type": "percent",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated.",
        "unit": "%",
        "min": 0
@@ -214,6 +230,7 @@
        "key": "scarf_joint_speed",
        "label": "Scarf joint speed",
        "type": "floatpct",
+       "scope": "part",
        "tooltip": "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls. If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%.",
        "unit": "mm/s or %",
        "min": 1
@@ -222,6 +239,7 @@
        "key": "seam_slope_start_height",
        "label": "Scarf start height",
        "type": "floatpct",
+       "scope": "part",
        "tooltip": "Start height of the scarf.\nThis amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0.",
        "unit": "mm or %",
        "min": 0
@@ -230,12 +248,14 @@
        "key": "seam_slope_entire_loop",
        "label": "Scarf around entire wall",
        "type": "bool",
+       "scope": "part",
        "tooltip": "The scarf extends to the entire length of the wall."
       },
       {
        "key": "seam_slope_min_length",
        "label": "Scarf length",
        "type": "float",
+       "scope": "part",
        "tooltip": "Length of the scarf. Setting this parameter to zero effectively disables the scarf.",
        "unit": "mm",
        "min": 0
@@ -244,6 +264,7 @@
        "key": "seam_slope_steps",
        "label": "Scarf steps",
        "type": "int",
+       "scope": "part",
        "tooltip": "Minimum number of segments of each scarf.",
        "min": 1
       },
@@ -252,6 +273,7 @@
        "label": "Scarf joint flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for scarf joints.",
        "min": 0,
        "max": 2
@@ -260,6 +282,7 @@
        "key": "seam_slope_inner_walls",
        "label": "Scarf joint for inner walls",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Use scarf joint for inner walls as well."
       },
       {
@@ -267,6 +290,7 @@
        "label": "Role base wipe speed",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The wipe speed is determined by the speed of the current extrusion role. e.g. if a wipe action is executed immediately following an outer wall extrusion, the speed of the outer wall extrusion will be utilized for the wipe action."
       },
       {
@@ -274,6 +298,7 @@
        "label": "Wipe speed",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%.",
        "unit": "mm/s or %",
        "min": 0
@@ -282,6 +307,7 @@
        "key": "wipe_on_loops",
        "label": "Wipe on loops",
        "type": "bool",
+       "scope": "part",
        "tooltip": "To minimize the visibility of the seam in a closed loop extrusion, a small inward movement is executed before the extruder leaves the loop."
       },
       {
@@ -289,6 +315,7 @@
        "label": "Wipe before external loop",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "To minimize visibility of potential overextrusion at the start of an external perimeter when printing with Outer/Inner or Inner/Outer/Inner wall print order, the de-retraction is performed slightly on the inside from the start of the external perimeter. That way any potential over extrusion is hidden from the outside surface.\n\nThis is useful when printing with Outer/Inner or Inner/Outer/Inner wall print order as in these modes it is more likely an external perimeter is printed immediately after a de-retraction move."
       }
      ]
@@ -301,6 +328,7 @@
        "label": "Slice gap closing radius",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Cracks smaller than 2x gap closing radius are being filled during the triangle mesh slicing. The gap closing operation may reduce the final print resolution, therefore it is advisable to keep the value reasonably low.",
        "unit": "mm",
        "min": 0
@@ -326,6 +354,7 @@
        "label": "X-Y hole compensation",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Holes in objects will expand or contract in the XY plane by the configured value. Positive values make holes bigger, negative values make holes smaller. This function is used to adjust sizes slightly when the objects have assembling issues.",
        "unit": "mm"
       },
@@ -334,6 +363,7 @@
        "label": "X-Y contour compensation",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Contours of objects will expand or contract in the XY plane by the configured value. Positive values make contours bigger, negative values make contours smaller. This function is used to adjust sizes slightly when the objects have assembling issues.",
        "unit": "mm"
       },
@@ -342,6 +372,7 @@
        "label": "Elephant foot compensation",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Shrinks the first layer on build plate to compensate for elephant foot effect.",
        "unit": "mm",
        "min": 0
@@ -351,6 +382,7 @@
        "label": "Elephant foot layers density",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Density of internal solid infill for Elephant foot layers compensation.\nThe initial value for the second layer is set.\nSubsequent layers become linearly denser by the height specified in elefant_foot_compensation_layers.",
        "unit": "%",
        "min": 50,
@@ -361,6 +393,7 @@
        "label": "Elephant foot compensation layers",
        "type": "int",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The number of layers on which the elephant foot compensation will be active. The first layer will be shrunk by the elephant foot compensation value, then the next layers will be linearly shrunk less, up to the layer indicated by this value.",
        "unit": "layers",
        "min": 1
@@ -369,6 +402,7 @@
        "key": "precise_outer_wall",
        "label": "Precise wall",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Improve shell precision by adjusting outer wall spacing. This also improves layer consistency. NOTE: This option will be ignored for outer-inner or inner-outer-inner wall sequences."
       },
       {
@@ -376,6 +410,7 @@
        "label": "Precise Z height",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Enable this to get precise Z height of object after slicing. It will get the precise object height by fine-tuning the layer heights of the last few layers. Note that this is an experimental parameter."
       },
       {
@@ -383,6 +418,7 @@
        "label": "Convert holes to polyholes",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Search for almost-circular holes that span more than one layer and convert the geometry to polyholes. Use the nozzle size and the (biggest) diameter to compute the polyhole.\nSee http://hydraraptor.blogspot.com/2011/02/polyholes.html"
       },
       {
@@ -390,6 +426,7 @@
        "label": "Polyhole detection margin",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Maximum defection of a point to the estimated radius of the circle.\nAs cylinders are often exported as triangles of varying size, points may not be on the circle circumference. This setting allows you some leeway to broaden the detection.\nIn mm or in % of the radius.",
        "unit": "mm or %"
       },
@@ -398,6 +435,7 @@
        "label": "Polyhole twist",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Rotate the polyhole every layer."
       }
      ]
@@ -409,6 +447,7 @@
        "key": "ironing_type",
        "label": "Ironing Type",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Ironing is using small flow to print on same height of surface again to make flat surface more smooth. This setting controls which layer being ironed.",
        "choices": [
         [
@@ -434,6 +473,7 @@
        "label": "Ironing Pattern",
        "type": "enum",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The pattern that will be used when ironing.",
        "choices": [
         [
@@ -451,6 +491,7 @@
        "label": "Ironing flow",
        "type": "percent",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The amount of material to extrude during ironing. Relative to flow of normal layer height. Too high value results in overextrusion on the surface.",
        "unit": "%",
        "min": 0,
@@ -461,6 +502,7 @@
        "label": "Ironing line spacing",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The distance between the lines of ironing.",
        "unit": "mm",
        "min": 0,
@@ -471,6 +513,7 @@
        "label": "Ironing inset",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The distance to keep from the edges. A value of 0 sets this to half of the nozzle diameter.",
        "unit": "mm",
        "min": 0,
@@ -481,6 +524,7 @@
        "label": "Ironing angle offset",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The angle of ironing lines offset from the top surface.",
        "unit": "°",
        "min": 0,
@@ -491,6 +535,7 @@
        "label": "Fixed ironing angle",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Use a fixed absolute angle for ironing."
       }
      ]
@@ -503,6 +548,7 @@
        "label": "Z contouring enabled",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Enable Z-layer contouring (aka Z-layer anti-aliasing)."
       },
       {
@@ -510,6 +556,7 @@
        "label": "Minimize wall height angle",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Reduce the height of top-surface perimeters to match the model edge height.\nAffects perimeters with a slope less than this angle (degrees).\nA reasonable value is 35. Set to 0 to disable.",
        "unit": "°",
        "min": 0,
@@ -520,6 +567,7 @@
        "label": "Minimum Z height",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Minimum Z-layer height.\nAlso controls the slicing plane.",
        "unit": "mm",
        "min": 0,
@@ -530,6 +578,7 @@
        "label": "Don't alternate fill direction",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Disable alternating fill direction when using Z contouring."
       }
      ]
@@ -542,6 +591,7 @@
        "label": "Wall generator",
        "type": "enum",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Classic wall generator produces walls with constant extrusion width and for very thin areas is used gap-fill. Arachne engine produces walls with variable extrusion width.",
        "choices": [
         [
@@ -559,6 +609,7 @@
        "label": "Wall transitioning threshold angle",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "When to create transitions between even and odd numbers of walls. A wedge shape with an angle greater than this setting will not have transitions and no walls will be printed in the center to fill the remaining space. Reducing this setting reduces the number and length of these center walls, but may leave gaps or overextrude.",
        "unit": "°",
        "min": 1,
@@ -569,6 +620,7 @@
        "label": "Wall transitioning filter margin",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Prevent transitioning back and forth between one extra wall and one less. This margin extends the range of extrusion widths which follow to [Minimum wall width - margin, 2 * Minimum wall width + margin]. Increasing this margin reduces the number of transitions, which reduces the number of extrusion starts/stops and travel time. However, large extrusion width variation can lead to under- or overextrusion problems. It's expressed as a percentage over nozzle diameter.",
        "unit": "%",
        "min": 0
@@ -578,6 +630,7 @@
        "label": "Wall transition length",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "When transitioning between different numbers of walls as the part becomes thinner, a certain amount of space is allotted to split or join the wall segments. It's expressed as a percentage over nozzle diameter.",
        "unit": "%",
        "min": 0
@@ -587,6 +640,7 @@
        "label": "Wall distribution count",
        "type": "int",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The number of walls, counted from the center, over which the variation needs to be spread. Lower values mean that the outer walls don't change in width.",
        "min": 1
       },
@@ -595,6 +649,7 @@
        "label": "First layer minimum wall width",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The minimum wall width that should be used for the first layer is recommended to be set to the same size as the nozzle. This adjustment is expected to enhance adhesion.",
        "unit": "%",
        "min": 0
@@ -603,13 +658,15 @@
        "key": "min_bead_width",
        "label": "min_bead_width",
        "type": "percent",
-       "advanced": true
+       "advanced": true,
+       "scope": "object"
       },
       {
        "key": "min_feature_size",
        "label": "Minimum feature size",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Minimum thickness of thin features. Model features that are thinner than this value will not be printed, while features thicker than than this value will be widened to the minimum wall width. It's expressed as a percentage over nozzle diameter.",
        "unit": "%",
        "min": 0
@@ -619,6 +676,7 @@
        "label": "Minimum wall length",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. Higher values remove more and longer walls.\n\nNOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the Advanced settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled.",
        "unit": "mm",
        "min": 0,
@@ -629,6 +687,7 @@
        "label": "Maximum wall resolution",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This value determines the smallest wall line segment length in mm. The smaller you set this value, the more accurate and precise the walls will be.",
        "unit": "mm",
        "min": 0.005
@@ -638,6 +697,7 @@
        "label": "Maximum wall deviation",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The maximum deviation allowed when reducing the resolution for the 'Maximum wall resolution' setting. If you increase this, the print will be less accurate, but the G-Code will be smaller. 'Maximum wall deviation' limits 'Maximum wall resolution', so if the two conflict, 'Maximum wall deviation' takes precedence.",
        "unit": "mm"
       }
@@ -651,6 +711,7 @@
        "label": "Walls printing order",
        "type": "enum",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Print sequence of the internal (inner) and external (outer) walls.\n\nUse Inner/Outer for best overhangs. This is because the overhanging walls can adhere to a neighbouring perimeter while printing. However, this option results in slightly reduced surface quality as the external perimeter is deformed by being squashed to the internal perimeter.\n\nUse Inner/Outer/Inner for the best external surface finish and dimensional accuracy as the external wall is printed undisturbed from an internal perimeter. However, overhang performance will reduce as there is no internal perimeter to print the external wall against. This option requires a minimum of 3 walls to be effective as it prints the internal walls from the 3rd perimeter onwards first, then the external perimeter and, finally, the first internal perimeter. This option is recommended against the Outer/Inner option in most cases.\n\nUse Outer/Inner for the same external wall quality and dimensional accuracy benefits of Inner/Outer/Inner option. However, the Z seams will appear less consistent as the first extrusion of a new layer starts on a visible surface.",
        "choices": [
         [
@@ -672,6 +733,7 @@
        "label": "Print infill first",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part."
       },
       {
@@ -679,6 +741,7 @@
        "label": "Wall loop direction",
        "type": "enum",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The direction which the contour wall loops are extruded when looking down from the top.\nHoles are printed in the opposite direction to the contour to maintain alignment with layers whose contour polygons are incomplete and change direction, also partially forming the contour of a hole.\n\nThis option will be disabled if spiral vase mode is enabled.",
        "choices": [
         [
@@ -696,6 +759,7 @@
        "label": "Flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The material may have volumetric change after switching between molten and crystalline states. This setting changes all extrusion flow of this filament in G-code proportionally. The recommended value range is between 0.95 and 1.05. You may be able to tune this value to get a nice flat surface if there is slight overflow or underflow.\n\nThe final object flow ratio is this value multiplied by the filament flow ratio."
       },
       {
@@ -703,6 +767,7 @@
        "label": "Top surface flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for top solid infill. You can decrease it slightly to have smooth surface finish.\n\nThe actual top surface flow used is calculated by multiplying this value with the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -712,6 +777,7 @@
        "label": "Bottom surface flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for bottom solid infill.\n\nThe actual bottom solid infill flow used is calculated by multiplying this value with the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -721,6 +787,7 @@
        "label": "Set other flow ratios",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Change flow ratios for other extrusion path types."
       },
       {
@@ -728,6 +795,7 @@
        "label": "First layer flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material on the first layer for the extrusion path roles listed in this section.\n\nFor the first layer, the actual flow ratio for each path role (does not affect brims and skirts) will be multiplied by this value.",
        "min": 0,
        "max": 2
@@ -737,6 +805,7 @@
        "label": "Outer wall flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for outer walls.\n\nThe actual outer wall flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -746,6 +815,7 @@
        "label": "Inner wall flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for inner walls.\n\nThe actual inner wall flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -755,6 +825,7 @@
        "label": "Overhang flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for overhangs.\n\nThe actual overhang flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -764,6 +835,7 @@
        "label": "Sparse infill flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for sparse infill.\n\nThe actual sparse infill flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -773,6 +845,7 @@
        "label": "Internal solid infill flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for internal solid infill.\n\nThe actual internal solid infill flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -782,6 +855,7 @@
        "label": "Gap fill flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This factor affects the amount of material for filling the gaps.\n\nThe actual gap filling flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -791,6 +865,7 @@
        "label": "Support flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This factor affects the amount of material for support.\n\nThe actual support flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -800,6 +875,7 @@
        "label": "Support interface flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This factor affects the amount of material for the support interface.\n\nThe actual support interface flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -808,12 +884,14 @@
        "key": "only_one_wall_first_layer",
        "label": "Only one wall on first layer",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Use only one wall on first layer, to give more space to the bottom infill pattern."
       },
       {
        "key": "only_one_wall_top",
        "label": "Only one wall on top surfaces",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Use only one wall on flat top surfaces, to give more space to the top infill pattern."
       },
       {
@@ -821,6 +899,7 @@
        "label": "One wall threshold",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "If a top surface has to be printed and it's partially covered by another layer, it won't be considered at a top layer where its width is below this value. This can be useful to not let the 'one perimeter on top' trigger on surface that should be covered only by perimeters. This value can be a mm or a % of the perimeter extrusion width.\nWarning: If enabled, artifacts can be created if you have some thin features on the next layer, like letters. Set this setting to 0 to remove these artifacts.",
        "unit": "mm or %",
        "min": 0
@@ -846,6 +925,7 @@
        "label": "Small area flow compensation (beta)",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Enable flow compensation for small infill areas."
       }
      ]
@@ -858,6 +938,7 @@
        "label": "Bridge flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This value governs the thickness of the external (visible) bridge layer.\nValues above 1.0: Increase the amount of material while maintaining line spacing. This can improve line contact and strength.\nValues below 1.0: Reduce the amount of material while adjusting line spacing to maintain contact. This can improve sagging.\n\nThe actual bridge flow used is calculated by multiplying this value with the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -867,6 +948,7 @@
        "label": "Internal bridge flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This value governs the thickness of the internal bridge layer. This is the first layer over sparse infill so increasing it may increase strength and upper layer quality.\nValues above 1.0: Increase the amount of material while maintaining line spacing. This can improve line contact and strength.\nValues below 1.0: Reduce the amount of material while adjusting line spacing to maintain contact. This can improve sagging.\n\nThe actual bridge flow used is calculated by multiplying this value with the filament flow ratio, and if set, the object's flow ratio.",
        "min": 0,
        "max": 2
@@ -876,6 +958,7 @@
        "label": "External bridge density",
        "type": "percent",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Controls the density (spacing) of external bridge lines.\nTheoretically, 100% means a solid bridge, but due to the tendency of bridge extrusions to sag, 100% may not be sufficient.\n\n- Higher than 100% density (Recommended Max 125%):\n  - Pros: Produces smoother bridge surfaces, as overlapping lines provide additional support during printing.\n  - Cons: Can cause overextrusion, which may reduce lower and upper surface quality and increase the risk of warping.\n\n- Lower than 100% density (Min 10%):\n  - Pros: Can create a string-like first layer. Faster and with better cooling because there is more space for air to circulate around the extruded bridge.\n  - Cons: May lead to sagging and poorer surface finish.",
        "unit": "%",
        "min": 10,
@@ -886,6 +969,7 @@
        "label": "Internal bridge density",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Controls the density (spacing) of internal bridge lines.\nInternal bridges act as intermediate support between sparse infill and top solid infill and can strongly affect top surface quality.\n\n- Higher than 100% density (Recommended Max 125%):\n  - Pros: Improves internal bridge strength and support under top layers, reducing sagging and improving top-surface finish.\n  - Cons: Increases material use and print time; excessive density may cause overextrusion and internal stresses.\n\n- Lower than 100% density (Min 10%):\n  - Pros: Can reduce pillowing and improve cooling (more airflow through the bridge), and may speed up printing.\n  - Cons: May reduce internal support, increasing the risk of sagging and top surface defects.\n\nThis option works particularly well when combined with the second internal bridge over infill option to improve bridging further before solid infill is extruded.",
        "unit": "%",
        "min": 10,
@@ -896,6 +980,7 @@
        "label": "Thick external bridges",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "If enabled, bridge extrusion uses a line height equal to the nozzle diameter.\nThis increases bridge strength and reliability, allowing longer spans, but may worsen appearance.\nIf disabled, bridges may look better but are generally reliable only for shorter spans."
       },
       {
@@ -903,6 +988,7 @@
        "label": "Thick internal bridges",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "If enabled, internal bridge extrusion uses a line height equal to the nozzle diameter.\nThis increases internal bridge strength and reliability when printed over sparse infill, but may worsen appearance.\nIf disabled, internal bridges may look better but can be less reliable over sparse infill."
       },
       {
@@ -910,6 +996,7 @@
        "label": "Extra bridge layers (beta)",
        "type": "enum",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This option enables the generation of an extra bridge layer over internal and/or external bridges.\n\nExtra bridge layers help improve bridge appearance and reliability, as the solid infill is better supported. This is especially useful in fast printers, where the bridge and solid infill speeds vary greatly. The extra bridge layer results in reduced pillowing on top surfaces, as well as reduced separation of the external bridge layer from its surrounding perimeters.\n\nIt is generally recommended to set this to at least 'External bridge only', unless specific issues with the sliced model are found.\n\nOptions:\n1. Disabled - does not generate second bridge layers. This is the default and is set for compatibility purposes\n2. External bridge only - generates second bridge layers for external-facing bridges only. Please note that small bridges that are shorter or narrower than the set number of perimeters will be skipped as they would not benefit from a second bridge layer. If generated, the second bridge layer will be extruded parallel to the first bridge layer to reinforce the bridge strength\n3. Internal bridge only - generates second bridge layers for internal bridges over sparse infill only. Please note that the internal bridges count towards the top shell layer count of your model. The second internal bridge layer will be extruded as close to perpendicular to the first as possible. If multiple regions in the same island, with varying bridge angles are present, the last region of that island will be selected as the angle reference\n4. Apply to all - generates second bridge layers for both internal and external-facing bridges",
        "choices": [
         [
@@ -935,6 +1022,7 @@
        "label": "Filter out small internal bridges",
        "type": "enum",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This option can help reduce pillowing on top surfaces in heavily slanted or curved models.\nBy default, small internal bridges are filtered out and the internal solid infill is printed directly over the sparse infill. This works well in most cases, speeding up printing without too much compromise on top surface quality.\nHowever, in heavily slanted or curved models, especially where too low a sparse infill density is used, this may result in curling of the unsupported solid infill, causing pillowing.\nEnabling limited filtering or no filtering will print internal bridge layer over slightly unsupported internal solid infill. The options below control the sensitivity of the filtering, i.e. they control where internal bridges are created:\n1. Filter - enables this option. This is the default behavior and works well in most cases\n2. Limited filtering - creates internal bridges on heavily slanted surfaces while avoiding unnecessary bridges. This works well for most difficult models\n3. No filtering - creates internal bridges on every potential internal overhang. This option is useful for heavily slanted top surface models; however, in most cases, it creates too many unnecessary bridges.",
        "choices": [
         [
@@ -956,6 +1044,7 @@
        "label": "Bridge counterbore holes",
        "type": "enum",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This option creates bridges for counterbore holes, allowing them to be printed without support. Available modes include:\n1. None: No bridge is created\n2. Partially Bridged: Only a part of the unsupported area will be bridged\n3. Sacrificial Layer: A full sacrificial bridge layer is created",
        "choices": [
         [
@@ -982,6 +1071,7 @@
        "label": "Detect overhang walls",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Detect the overhang percentage relative to line width and use different speed to print. For 100%% overhang, bridge speed is used."
       },
       {
@@ -989,6 +1079,7 @@
        "label": "Make overhangs printable",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Modify the geometry to print overhangs without support material."
       },
       {
@@ -996,6 +1087,7 @@
        "label": "Make overhangs printable - Maximum angle",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Maximum angle of overhangs to allow after making more steep overhangs printable.90° will not change the model at all and allow any overhang, while 0 will replace all overhangs with conical material.",
        "unit": "°",
        "min": 0,
@@ -1006,6 +1098,7 @@
        "label": "Make overhangs printable - Hole area",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Maximum area of a hole in the base of the model before it's filled by conical material. A value of 0 will fill all the holes in the model base.",
        "unit": "mm²",
        "min": 0
@@ -1015,6 +1108,7 @@
        "label": "Extra perimeters on overhangs",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Create additional perimeter paths over steep overhangs and areas where bridges cannot be anchored."
       },
       {
@@ -1022,6 +1116,7 @@
        "label": "Reverse on even",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Extrude perimeters that have a part over an overhang in the reverse direction on even layers. This alternating pattern can drastically improve steep overhangs.\n\nThis setting can also help reduce part warping due to the reduction of stresses in the part walls."
       },
       {
@@ -1029,6 +1124,7 @@
        "label": "Reverse only internal perimeters",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Apply the reverse perimeters logic only on internal perimeters.\n\nThis setting greatly reduces part stresses as they are now distributed in alternating directions. This should reduce part warping while also maintaining external wall quality. This feature can be very useful for warp prone material, like ABS/ASA, and also for elastic filaments, like TPU and Silk PLA. It can also help reduce warping on floating regions over supports.\n\nFor this setting to be the most effective, it is recommended to set the Reverse Threshold to 0 so that all internal walls print in alternating directions on even layers irrespective of their overhang degree."
       },
       {
@@ -1036,6 +1132,7 @@
        "label": "Reverse threshold",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Number of mm the overhang need to be for the reversal to be considered useful. Can be a % of the perimeter width.\nValue 0 enables reversal on every even layers regardless.\nWhen Detect overhang wall is not enabled, this option is ignored and reversal happens on every even layers regardless.",
        "unit": "mm or %",
        "min": 0
@@ -1054,6 +1151,7 @@
        "key": "wall_loops",
        "label": "Wall loops",
        "type": "int",
+       "scope": "part",
        "tooltip": "Number of walls of every layer.",
        "min": 0,
        "max": 1000
@@ -1063,12 +1161,14 @@
        "label": "Alternate extra wall",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This setting adds an extra wall to every other layer. This way the infill gets wedged vertically between the walls, resulting in stronger prints.\n\nWhen this option is enabled, the ensure vertical shell thickness option needs to be disabled.\n\nUsing lightning infill together with this option is not recommended as there is limited infill to anchor the extra perimeters to."
       },
       {
        "key": "detect_thin_wall",
        "label": "Detect thin walls",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Detect thin walls which can't contain two line widths, and use single line to print. Maybe not printed very well, because it's not a closed loop."
       }
      ]
@@ -1080,6 +1180,7 @@
        "key": "top_shell_layers",
        "label": "Top shell layers",
        "type": "int",
+       "scope": "part",
        "tooltip": "This is the number of solid layers of top shell, including the top surface layer. When the thickness calculated by this value is thinner than top shell thickness, the top shell layers will be increased.",
        "unit": "layers",
        "min": 0
@@ -1088,6 +1189,7 @@
        "key": "top_shell_thickness",
        "label": "Top shell thickness",
        "type": "float",
+       "scope": "part",
        "tooltip": "The number of top solid layers is increased when slicing if the thickness calculated by top shell layers is thinner than this value. This can avoid having too thin shell when layer height is small. 0 means that this setting is disabled and thickness of top shell is absolutely determined by top shell layers.",
        "unit": "mm",
        "min": 0
@@ -1096,6 +1198,7 @@
        "key": "top_surface_density",
        "label": "Top surface density",
        "type": "percent",
+       "scope": "part",
        "tooltip": "Density of top surface layer. A value of 100% creates a fully solid, smooth top layer. Reducing this value results in a textured top surface, according to the chosen top surface pattern. A value of 0% will result in only the walls on the top layer being created. Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.",
        "unit": "%",
        "min": 0,
@@ -1105,6 +1208,7 @@
        "key": "top_surface_pattern",
        "label": "Top surface pattern",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Line pattern of top surface infill.",
        "choices": [
         [
@@ -1145,6 +1249,7 @@
        "key": "bottom_shell_layers",
        "label": "Bottom shell layers",
        "type": "int",
+       "scope": "part",
        "tooltip": "This is the number of solid layers of bottom shell, including the bottom surface layer. When the thickness calculated by this value is thinner than bottom shell thickness, the bottom shell layers will be increased.",
        "unit": "layers",
        "min": 0
@@ -1153,6 +1258,7 @@
        "key": "bottom_shell_thickness",
        "label": "Bottom shell thickness",
        "type": "float",
+       "scope": "part",
        "tooltip": "The number of bottom solid layers is increased when slicing if the thickness calculated by bottom shell layers is thinner than this value. This can avoid having too thin shell when layer height is small. 0 means that this setting is disabled and thickness of bottom shell is absolutely determined by bottom shell layers.",
        "unit": "mm",
        "min": 0
@@ -1161,6 +1267,7 @@
        "key": "bottom_surface_density",
        "label": "Bottom surface density",
        "type": "percent",
+       "scope": "part",
        "tooltip": "Density of the bottom surface layer. Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.\nWARNING: Lowering this value may negatively affect bed adhesion.",
        "unit": "%",
        "min": 10,
@@ -1170,6 +1277,7 @@
        "key": "bottom_surface_pattern",
        "label": "Bottom surface pattern",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Line pattern of bottom surface infill, not bridge infill.",
        "choices": [
         [
@@ -1211,6 +1319,7 @@
        "label": "Top/Bottom solid infill/wall overlap",
        "type": "percent",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Top solid infill area is enlarged slightly to overlap with wall for better bonding and to minimize the appearance of pinholes where the top infill meets the walls. A value of 25-30% is a good starting point, minimizing the appearance of pinholes. The percentage value is relative to line width of sparse infill.",
        "unit": "%"
       }
@@ -1223,6 +1332,7 @@
        "key": "sparse_infill_density",
        "label": "Sparse infill density",
        "type": "percent",
+       "scope": "part",
        "tooltip": "Density of internal sparse infill, 100% turns all sparse infill into solid infill and internal solid infill pattern will be used.",
        "unit": "%",
        "min": 0,
@@ -1232,6 +1342,7 @@
        "key": "fill_multiline",
        "label": "Fill Multiline",
        "type": "int",
+       "scope": "part",
        "tooltip": "Using multiple lines for the infill pattern, if supported by infill pattern.",
        "min": 1,
        "max": 10
@@ -1240,6 +1351,7 @@
        "key": "sparse_infill_pattern",
        "label": "Sparse infill pattern",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Line pattern for internal sparse infill.",
        "choices": [
         [
@@ -1352,6 +1464,7 @@
        "key": "gyroid_optimized",
        "label": "Z-buckling bias optimization (experimental)",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Tightens the gyroid wave along the Z (vertical) axis at low infill density to shorten the effective vertical column length and improve Z-axis compression buckling resistance. Filament use is preserved. No effect at ~30% sparse infill density and above. Only applies when Sparse infill pattern is set to Gyroid."
       },
       {
@@ -1359,6 +1472,7 @@
        "label": "Sparse infill direction",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Angle for sparse infill pattern, which controls the start or main direction of line.",
        "unit": "°",
        "min": 0,
@@ -1369,6 +1483,7 @@
        "label": "Sparse infill rotation template",
        "type": "string",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Rotate the sparse infill direction per layer using a template of angles. Enter comma-separated degrees (e.g., '0,30,60,90'). Angles are applied in order by layer and repeat when the list ends. Advanced syntax is supported: '+5' rotates +5° every layer; '+5#5' rotates +5° every 5 layers. See the Wiki for details. When a template is set, the standard infill direction setting is ignored. Note: some infill patterns (e.g., Gyroid) control rotation themselves; use with care.",
        "unit": "°"
       },
@@ -1377,6 +1492,7 @@
        "label": "Skin infill density",
        "type": "percent",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The portion of the model's outer surface within a certain depth range is called the skin. This parameter is used to adjust the density of this section. When two regions have the same sparse infill settings but different skin densities, this area will not be split into two separate regions. Default is as same as infill density.",
        "unit": "%",
        "min": 0,
@@ -1387,6 +1503,7 @@
        "label": "Skeleton infill density",
        "type": "percent",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The remaining part of the model contour after removing a certain depth from the surface is called the skeleton. This parameter is used to adjust the density of this section. When two regions have the same sparse infill settings but different skeleton densities, their skeleton areas will develop overlapping sections. Default is as same as infill density.",
        "unit": "%",
        "min": 0,
@@ -1397,6 +1514,7 @@
        "label": "Infill lock depth",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The parameter sets the overlapping depth between the interior and skin.",
        "unit": "mm",
        "min": 0,
@@ -1407,6 +1525,7 @@
        "label": "Skin infill depth",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The parameter sets the depth of skin.",
        "unit": "mm",
        "min": 0,
@@ -1417,6 +1536,7 @@
        "label": "Skin line width",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Adjust the line width of the selected skin paths.",
        "unit": "mm",
        "min": 0
@@ -1426,6 +1546,7 @@
        "label": "Skeleton line width",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Adjust the line width of the selected skeleton paths.",
        "unit": "mm",
        "min": 0
@@ -1435,6 +1556,7 @@
        "label": "Symmetric infill Y axis",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "If the model has two parts that are symmetric about the Y axis, and you want these parts to have symmetric textures, please click this option on one of the parts."
       },
       {
@@ -1442,6 +1564,7 @@
        "label": "Infill shift step",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This parameter adds a slight displacement to each layer of infill to create a cross texture.",
        "unit": "mm",
        "min": 0,
@@ -1452,6 +1575,7 @@
        "label": "Lateral lattice angle 1",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The angle of the first set of Lateral lattice elements in the Z direction. Zero is vertical.",
        "unit": "°",
        "min": -75,
@@ -1462,6 +1586,7 @@
        "label": "Lateral lattice angle 2",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The angle of the second set of Lateral lattice elements in the Z direction. Zero is vertical.",
        "unit": "°",
        "min": -75,
@@ -1472,6 +1597,7 @@
        "label": "Infill overhang angle",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The angle of the infill angled lines. 60° will result in a pure honeycomb.",
        "unit": "°",
        "min": 15,
@@ -1482,6 +1608,7 @@
        "label": "Lightning overhang angle",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Maximum overhang angle for Lightning infill support propagation.",
        "unit": "°",
        "min": 5,
@@ -1492,6 +1619,7 @@
        "label": "Prune angle",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Controls how aggressively short or unsupported Lightning branches are pruned.\nThis angle is converted internally to a per-layer distance.",
        "unit": "°",
        "min": 5,
@@ -1502,6 +1630,7 @@
        "label": "Straightening angle",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Maximum straightening angle used to simplify Lightning branches.",
        "unit": "°",
        "min": 5,
@@ -1512,6 +1641,7 @@
        "label": "Maximum length of the infill anchor",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Connect an infill line to an internal perimeter with a short segment of an additional perimeter. If expressed as percentage (example: 15%) it is calculated over infill extrusion width. Orca Slicer tries to connect two close infill lines to a short perimeter segment. If no such perimeter segment shorter than this parameter is found, the infill line is connected to a perimeter segment at just one side and the length of the perimeter segment taken is limited to infill_anchor, but no longer than this parameter.\nIf set to 0, the old algorithm for infill connection will be used, it should create the same result as with 1000 & 0."
       },
       {
@@ -1519,6 +1649,7 @@
        "label": "Sparse infill anchor length",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Connect an infill line to an internal perimeter with a short segment of an additional perimeter. If expressed as percentage (example: 15%) it is calculated over infill extrusion width. Orca Slicer tries to connect two close infill lines to a short perimeter segment. If no such perimeter segment shorter than infill_anchor_max is found, the infill line is connected to a perimeter segment at just one side and the length of the perimeter segment taken is limited to this parameter, but no longer than anchor_length_max.\nSet this parameter to zero to disable anchoring perimeters connected to a single infill line.",
        "unit": "mm or %"
       },
@@ -1526,6 +1657,7 @@
        "key": "internal_solid_infill_pattern",
        "label": "Internal solid infill pattern",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Line pattern of internal solid infill. if the detect narrow internal solid infill be enabled, the concentric pattern will be used for the small area.",
        "choices": [
         [
@@ -1567,6 +1699,7 @@
        "label": "Solid infill direction",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Angle for solid infill pattern, which controls the start or main direction of line.",
        "unit": "°",
        "min": 0,
@@ -1577,6 +1710,7 @@
        "label": "Solid infill rotation template",
        "type": "string",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This parameter adds a rotation of solid infill direction to each layer according to the specified template. The template is a comma-separated list of angles in degrees, e.g. '0,90'. The first angle is applied to the first layer, the second angle to the second layer, and so on. If there are more layers than angles, the angles will be repeated. Note that not all solid infill patterns support rotation.",
        "unit": "°"
       },
@@ -1585,6 +1719,7 @@
        "label": "Apply gap fill",
        "type": "enum",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Enables gap fill for the selected solid surfaces. The minimum gap length that will be filled can be controlled from the filter out tiny gaps option below.\n\nOptions:\n1. Everywhere: Applies gap fill to top, bottom and internal solid surfaces for maximum strength\n2. Top and Bottom surfaces: Applies gap fill to top and bottom surfaces only, balancing print speed, reducing potential over extrusion in the solid infill and making sure the top and bottom surfaces have no pinhole gaps\n3. Nowhere: Disables gap fill for all solid infill areas\n\nNote that if using the classic perimeter generator, gap fill may also be generated between perimeters, if a full width line cannot fit between them. That perimeter gap fill is not controlled by this setting.\n\nIf you would like all gap fill, including the classic perimeter generated one, removed, set the filter out tiny gaps value to a large number, like 999999.\n\nHowever this is not advised, as gap fill between perimeters is contributing to the model's strength. For models where excessive gap fill is generated between perimeters, a better option would be to switch to the arachne wall generator and use this option to control whether the cosmetic top and bottom surface gap fill is generated.",
        "choices": [
         [
@@ -1606,6 +1741,7 @@
        "label": "Filter out tiny gaps",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Don't print gap fill with a length is smaller than the threshold specified (in mm). This setting applies to top, bottom and solid infill and, if using the classic perimeter generator, to wall gap fill.",
        "unit": "mm"
       },
@@ -1614,6 +1750,7 @@
        "label": "Infill/Wall overlap",
        "type": "percent",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Infill area is enlarged slightly to overlap with wall for better bonding. The percentage value is relative to line width of sparse infill. Set this value to ~10-15% to minimize potential over extrusion and accumulation of material resulting in rough top surfaces.",
        "unit": "%"
       }
@@ -1627,6 +1764,7 @@
        "label": "Align infill direction to model",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Aligns infill, bridge, ironing and surface fill directions to follow the model's orientation on the build plate.\nWhen enabled, directions rotate with the model to maintain optimal strength characteristics."
       },
       {
@@ -1634,6 +1772,7 @@
        "label": "Insert solid layers",
        "type": "string",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Insert solid infill at specific layers. Use N to insert every Nth layer, N#K to insert K consecutive solid layers every N layers (K is optional, e.g. '5#' equals '5#1'), or a comma-separated list (e.g. 1,7,9) to insert at explicit layers. Layers are 1-based."
       },
       {
@@ -1641,6 +1780,7 @@
        "label": "External bridge infill direction",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "External Bridging angle override.\nIf left to zero, the bridging angle will be calculated automatically for each specific bridge.\nOtherwise the provided angle will be used according to:\n - The absolute coordinates\n - The absolute coordinates + Model rotation: If Align infill direction to model is enabled\n - The optimal automatic angle + this value: If 'Relative Bridge Angle' is enabled\n\nUse 180° for zero absolute angle.",
        "unit": "°",
        "min": 0,
@@ -1651,6 +1791,7 @@
        "label": "Internal bridge infill direction",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Internal Bridging angle override.\nIf left to zero, the bridging angle will be calculated automatically for each specific bridge.\nOtherwise the provided angle will be used according to:\n - The absolute coordinates\n - The absolute coordinates + Model rotation: If Align infill direction to model is enabled\n - The optimal automatic angle + this value: If 'Relative Bridge Angle' is enabled\n\nUse 180° for zero absolute angle.",
        "unit": "°",
        "min": 0,
@@ -1661,6 +1802,7 @@
        "label": "Relative bridge angle",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "When enabled, the bridge angle values are added to the automatically calculated bridge direction instead of overriding it."
       },
       {
@@ -1668,6 +1810,7 @@
        "label": "Minimum sparse infill threshold",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Sparse infill areas smaller than this threshold value are replaced by internal solid infill.",
        "unit": "mm²",
        "min": 0
@@ -1677,6 +1820,7 @@
        "label": "Infill combination",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Automatically Combine sparse infill of several layers to print together to reduce time. Wall is still printed with original layer height."
       },
       {
@@ -1684,6 +1828,7 @@
        "label": "Infill combination - Max layer height",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Maximum layer height for the combined sparse infill.\n\nSet it to 0 or 100% to use the nozzle diameter (for maximum reduction in print time) or a value of ~80% to maximize sparse infill strength.\n\nThe number of layers over which infill is combined is derived by dividing this value with the layer height and rounded down to the nearest decimal.\n\nUse either absolute mm values (eg. 0.32mm for a 0.4mm nozzle) or % values (eg 80%). This value must not be larger than the nozzle diameter.",
        "unit": "mm or %",
        "min": 0
@@ -1693,6 +1838,7 @@
        "label": "Detect narrow internal solid infills",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This option will auto-detect narrow internal solid infill areas. If enabled, the concentric pattern will be used for the area to speed up printing. Otherwise, the rectilinear pattern will be used by default."
       },
       {
@@ -1700,6 +1846,7 @@
        "label": "Ensure vertical shell thickness",
        "type": "enum",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Add solid infill near sloping surfaces to guarantee the vertical shell thickness (top+bottom solid layers)\nNone: No solid infill will be added anywhere. Caution: Use this option carefully if your model has sloped surfaces\nCritical Only: Avoid adding solid infill for walls\nModerate: Add solid infill for heavily sloping surfaces only\nAll: Add solid infill for all suitable sloping surfaces\nDefault value is All.",
        "choices": [
         [
@@ -1772,6 +1919,7 @@
        "key": "outer_wall_speed",
        "label": "Outer wall",
        "type": "float",
+       "scope": "part",
        "tooltip": "Speed of outer wall which is outermost and visible. It's used to be slower than inner wall speed to get better quality.",
        "unit": "mm/s",
        "min": 1
@@ -1780,6 +1928,7 @@
        "key": "inner_wall_speed",
        "label": "Inner wall",
        "type": "float",
+       "scope": "part",
        "tooltip": "Speed of inner wall.",
        "unit": "mm/s",
        "min": 1
@@ -1789,6 +1938,7 @@
        "label": "Small perimeters",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above. Set to zero for auto.",
        "unit": "mm/s or %",
        "min": 1
@@ -1798,6 +1948,7 @@
        "label": "Small perimeters threshold",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "This sets the threshold for small perimeter length. Default threshold is 0mm.",
        "unit": "mm",
        "min": 0
@@ -1806,6 +1957,7 @@
        "key": "sparse_infill_speed",
        "label": "Sparse infill",
        "type": "float",
+       "scope": "part",
        "tooltip": "Speed of internal sparse infill.",
        "unit": "mm/s",
        "min": 1
@@ -1814,6 +1966,7 @@
        "key": "internal_solid_infill_speed",
        "label": "Internal solid infill",
        "type": "float",
+       "scope": "part",
        "tooltip": "Speed of internal solid infill, not the top and bottom surface.",
        "unit": "mm/s",
        "min": 1
@@ -1822,6 +1975,7 @@
        "key": "top_surface_speed",
        "label": "Top surface",
        "type": "float",
+       "scope": "part",
        "tooltip": "Speed of top surface infill which is solid.",
        "unit": "mm/s",
        "min": 1
@@ -1830,6 +1984,7 @@
        "key": "gap_infill_speed",
        "label": "Gap infill",
        "type": "float",
+       "scope": "part",
        "tooltip": "Speed of gap infill. Gap usually has irregular line width and should be printed more slowly.",
        "unit": "mm/s",
        "min": 1
@@ -1839,6 +1994,7 @@
        "label": "Ironing speed",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Print speed of ironing lines.",
        "unit": "mm/s",
        "min": 1
@@ -1847,6 +2003,7 @@
        "key": "support_speed",
        "label": "Support",
        "type": "float",
+       "scope": "object",
        "tooltip": "Speed of support.",
        "unit": "mm/s",
        "min": 1
@@ -1856,6 +2013,7 @@
        "label": "Support interface",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Speed of support interface.",
        "unit": "mm/s",
        "min": 1
@@ -1869,6 +2027,7 @@
        "key": "enable_overhang_speed",
        "label": "Slow down for overhang",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Enable this option to slow printing down for different overhang degree."
       },
       {
@@ -1876,6 +2035,7 @@
        "label": "Slow down for curled perimeters",
        "type": "bool",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Enable this option to slow down printing in areas where perimeters may have curled upwards.\nFor example, additional slowdown will be applied when printing overhangs on sharp corners like the front of the Benchy hull, reducing curling which compounds over multiple layers.\n\nIt is generally recommended to have this option switched on unless your printer cooling is powerful enough or the print speed is slow enough that perimeter curling does not happen. \nIf printing with a high external perimeter speed, this parameter may introduce wall artifacts when slowing down, due to the potentially large variance in print speeds causing the extruder to be unable to keep up with the requested flow change.\nRoot cause of these artifacts is most likely PA tuning being slightly off, especially when combined with a high PA smooth time.\n\nRecommendations when enabling this option:\n1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder reacts quickly to the speed changes.\n2. Increase the minimum print speeds to limit the magnitude of the slowdown and reduce the variance between fast and slow segments.\n3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n\nNote: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is applied even if the overhanging perimeter is part of a bridge.\nFor example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 100% overhang speed will be applied."
       },
       {
@@ -1883,6 +2043,7 @@
        "label": "Overhang speed: 10%",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "unit": "mm/s or %",
        "min": 0
       },
@@ -1891,6 +2052,7 @@
        "label": "Overhang speed: 25%",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "unit": "mm/s or %",
        "min": 0
       },
@@ -1899,6 +2061,7 @@
        "label": "Overhang speed: 50%",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "unit": "mm/s or %",
        "min": 0
       },
@@ -1907,6 +2070,7 @@
        "label": "Overhang speed: 75%",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "unit": "mm/s or %",
        "min": 0
       },
@@ -1914,6 +2078,7 @@
        "key": "bridge_speed",
        "label": "Bridge: External",
        "type": "float",
+       "scope": "part",
        "tooltip": "Speed of the externally visible bridge extrusions.\n\nIn addition, if Slow down for curled perimeters is disabled or Classic overhang mode is enabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang.",
        "unit": "mm/s",
        "min": 1
@@ -1923,6 +2088,7 @@
        "label": "Bridge: Internal",
        "type": "floatpct",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.",
        "unit": "mm/s or %",
        "min": 1
@@ -1949,6 +2115,7 @@
        "key": "default_acceleration",
        "label": "Normal printing",
        "type": "float",
+       "scope": "object",
        "tooltip": "The default acceleration of both normal printing and travel except initial layer.",
        "unit": "mm/s²",
        "min": 0
@@ -1958,6 +2125,7 @@
        "label": "Outer wall",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Acceleration of outer wall. Using a lower value can improve quality.",
        "unit": "mm/s²",
        "min": 0
@@ -1967,6 +2135,7 @@
        "label": "Inner wall",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Acceleration of inner walls.",
        "unit": "mm/s²",
        "min": 0
@@ -1976,6 +2145,7 @@
        "label": "Bridge",
        "type": "floatpct",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Acceleration of bridges. If the value is expressed as a percentage (e.g. 50%), it will be calculated based on the outer wall acceleration.",
        "unit": "mm/s² or %",
        "min": 0
@@ -1985,6 +2155,7 @@
        "label": "Sparse infill",
        "type": "floatpct",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Acceleration of sparse infill. If the value is expressed as a percentage (e.g. 100%), it will be calculated based on the default acceleration.",
        "unit": "mm/s² or %",
        "min": 0
@@ -1994,6 +2165,7 @@
        "label": "Internal solid infill",
        "type": "floatpct",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Acceleration of internal solid infill. If the value is expressed as a percentage (e.g. 100%), it will be calculated based on the default acceleration.",
        "unit": "mm/s² or %",
        "min": 0
@@ -2003,6 +2175,7 @@
        "label": "First layer",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Acceleration of the first layer. Using a lower value can improve build plate adhesion.",
        "unit": "mm/s²",
        "min": 0
@@ -2021,6 +2194,7 @@
        "label": "Top surface",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Acceleration of top surface infill. Using a lower value may improve top surface quality.",
        "unit": "mm/s²",
        "min": 0
@@ -2030,6 +2204,7 @@
        "label": "Travel",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Acceleration of travel moves.",
        "unit": "mm/s²",
        "min": 0
@@ -2061,6 +2236,7 @@
        "label": "Junction Deviation",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Marlin Firmware Junction Deviation (replaces the traditional XY Jerk setting).",
        "unit": "mm"
       }
@@ -2074,6 +2250,7 @@
        "label": "Default",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Default jerk.",
        "unit": "mm/s",
        "min": 0
@@ -2083,6 +2260,7 @@
        "label": "Outer wall",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Jerk of outer walls.",
        "unit": "mm/s",
        "min": 0
@@ -2092,6 +2270,7 @@
        "label": "Inner wall",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Jerk of inner walls.",
        "unit": "mm/s",
        "min": 0
@@ -2101,6 +2280,7 @@
        "label": "Infill",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Jerk for infill.",
        "unit": "mm/s",
        "min": 0
@@ -2110,6 +2290,7 @@
        "label": "Top surface",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Jerk for top surface.",
        "unit": "mm/s",
        "min": 0
@@ -2119,6 +2300,7 @@
        "label": "First layer",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Jerk for the first layer.",
        "unit": "mm/s",
        "min": 0
@@ -2137,6 +2319,7 @@
        "label": "Travel",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Jerk for travel.",
        "unit": "mm/s",
        "min": 0
@@ -2186,12 +2369,14 @@
        "key": "enable_support",
        "label": "Enable support",
        "type": "bool",
+       "scope": "object",
        "tooltip": "Enable support generation."
       },
       {
        "key": "support_type",
        "label": "Type",
        "type": "enum",
+       "scope": "object",
        "tooltip": "Normal (auto) and Tree (auto) are used to generate support automatically. If Normal (manual) or Tree (manual) is selected, only support enforcers are generated.",
        "choices": [
         [
@@ -2216,6 +2401,7 @@
        "key": "support_style",
        "label": "Style",
        "type": "enum",
+       "scope": "object",
        "tooltip": "Style and shape of the support. For normal support, projecting the supports into a regular grid will create more stable supports (default), while snug support towers will save material and reduce object scarring.\nFor tree support, slim and organic style will merge branches more aggressively and save a lot of material (default organic), while hybrid style will create similar structure to normal support under large flat overhangs.",
        "choices": [
         [
@@ -2252,6 +2438,7 @@
        "key": "support_threshold_angle",
        "label": "Threshold angle",
        "type": "int",
+       "scope": "object",
        "tooltip": "Support will be generated for overhangs whose slope angle is below the threshold. The smaller this value is, the steeper the overhang that can be printed without support.\nNote: If set to 0, normal supports use the Threshold overlap instead, while tree supports fall back to a default value of 30.",
        "unit": "°",
        "min": 0,
@@ -2261,6 +2448,7 @@
        "key": "support_threshold_overlap",
        "label": "Threshold overlap",
        "type": "floatpct",
+       "scope": "object",
        "tooltip": "If threshold angle is zero, support will be generated for overhangs whose overlap is below the threshold. The smaller this value is, the steeper the overhang that can be printed without support.",
        "unit": "mm or %",
        "min": 0,
@@ -2271,6 +2459,7 @@
        "label": "First layer density",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Density of the first raft or support layer.",
        "unit": "%",
        "min": 10,
@@ -2281,6 +2470,7 @@
        "label": "First layer expansion",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Expand the first raft or support layer to improve bed plate adhesion.",
        "unit": "mm",
        "min": 0
@@ -2289,6 +2479,7 @@
        "key": "support_on_build_plate_only",
        "label": "On build plate only",
        "type": "bool",
+       "scope": "object",
        "tooltip": "Don't create support on model surface, only on build plate."
       },
       {
@@ -2296,6 +2487,7 @@
        "label": "Support critical regions only",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Only create support for critical regions including sharp tail, cantilever, etc."
       },
       {
@@ -2303,6 +2495,7 @@
        "label": "Ignore small overhangs",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Ignore small overhangs that possibly don't require support."
       }
      ]
@@ -2314,6 +2507,7 @@
        "key": "raft_layers",
        "label": "Raft layers",
        "type": "int",
+       "scope": "object",
        "tooltip": "Object will be raised by this number of support layers. Use this function to avoid warping when printing ABS.",
        "unit": "layers",
        "min": 0,
@@ -2324,6 +2518,7 @@
        "label": "Raft contact Z distance",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Z gap between raft and object. If Support Top Z Distance is 0, this value is ignored and the object is printed in direct contact with the raft (no gap).",
        "unit": "mm",
        "min": 0
@@ -2351,6 +2546,7 @@
        "key": "support_interface_not_for_body",
        "label": "Avoid interface filament for base",
        "type": "bool",
+       "scope": "object",
        "tooltip": "Avoid using support interface filament to print support base if possible."
       }
      ]
@@ -2363,6 +2559,7 @@
        "label": "Ironing Support Interface",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Ironing is using small flow to print on same height of support interface again to make it more smooth. This setting controls whether support interface being ironed. When enabled, support interface will be extruded as solid too."
       },
       {
@@ -2370,6 +2567,7 @@
        "label": "Support Ironing Pattern",
        "type": "enum",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The pattern that will be used when ironing.",
        "choices": [
         [
@@ -2387,6 +2585,7 @@
        "label": "Support Ironing flow",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The amount of material to extrude during ironing. Relative to flow of normal support interface layer height. Too high value results in overextrusion on the surface.",
        "unit": "%",
        "min": 0,
@@ -2397,6 +2596,7 @@
        "label": "Support Ironing line spacing",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The distance between the lines of ironing.",
        "unit": "mm",
        "min": 0,
@@ -2411,6 +2611,7 @@
        "key": "support_top_z_distance",
        "label": "Top Z distance",
        "type": "float",
+       "scope": "object",
        "tooltip": "Z gap between the support's top and object.",
        "unit": "mm",
        "min": 0
@@ -2419,6 +2620,7 @@
        "key": "support_bottom_z_distance",
        "label": "Bottom Z distance",
        "type": "float",
+       "scope": "object",
        "tooltip": "Z gap between the object and the support bottom. If Support Top Z Distance is 0 and the bottom has interface layers, this value is ignored and the support is printed in direct contact with the object (no gap).",
        "unit": "mm",
        "min": 0
@@ -2428,6 +2630,7 @@
        "label": "Support wall loops",
        "type": "int",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This setting specifies the count of support walls in the range of [0,2]. 0 means auto.",
        "min": 0,
        "max": 2
@@ -2437,6 +2640,7 @@
        "label": "Base pattern",
        "type": "enum",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Line pattern of support.\n\nThe Default option for Tree supports is Hollow, which means no base pattern. For other support types, the Default option is the Rectilinear pattern.\n\nNOTE: For Organic supports, the two walls are supported only with the Hollow/Default base pattern. The Lightning base pattern is supported only by Tree Slim/Strong/Hybrid supports. For the other support types, the Rectilinear will be used instead of Lightning.",
        "choices": [
         [
@@ -2470,6 +2674,7 @@
        "label": "Base pattern spacing",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Spacing between support lines.",
        "unit": "mm",
        "min": 0
@@ -2479,6 +2684,7 @@
        "label": "Pattern angle",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Use this setting to rotate the support pattern on the horizontal plane.",
        "unit": "°",
        "min": 0,
@@ -2489,6 +2695,7 @@
        "label": "Top interface layers",
        "type": "int",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Number of top interface layers.",
        "unit": "layers",
        "min": 0
@@ -2498,6 +2705,7 @@
        "label": "Bottom interface layers",
        "type": "int",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Number of bottom interface layers.",
        "unit": "layers",
        "min": -1
@@ -2507,6 +2715,7 @@
        "label": "Interface pattern",
        "type": "enum",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Line pattern of support interface. Default pattern for non-soluble support interface is Rectilinear, while default pattern for soluble support interface is Concentric.",
        "choices": [
         [
@@ -2536,6 +2745,7 @@
        "label": "Top interface spacing",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Spacing of interface lines. Zero means solid interface.\nForce using solid interface when support ironing is enabled.",
        "unit": "mm",
        "min": 0
@@ -2545,6 +2755,7 @@
        "label": "Bottom interface spacing",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Spacing of bottom interface lines. Zero means solid interface.",
        "unit": "mm",
        "min": 0
@@ -2554,6 +2765,7 @@
        "label": "Normal Support expansion",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Expand (+) or shrink (-) the horizontal span of normal support.",
        "unit": "mm"
       },
@@ -2561,6 +2773,7 @@
        "key": "support_object_xy_distance",
        "label": "Support/object XY distance",
        "type": "float",
+       "scope": "object",
        "tooltip": "XY separation between an object and its support.",
        "unit": "mm",
        "min": 0,
@@ -2571,6 +2784,7 @@
        "label": "Support/object first layer gap",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "XY separation between an object and its support at the first layer.",
        "unit": "mm",
        "min": 0,
@@ -2581,6 +2795,7 @@
        "label": "Don't support bridges",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Don't support the whole bridge area which make support very large. Bridges can usually be printed directly without support if not very long."
       },
       {
@@ -2588,6 +2803,7 @@
        "label": "Max bridge length",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Max length of bridges that don't need support. Set it to 0 if you want all bridges to be supported, and set it to a very large value if you don't want any bridges to be supported.",
        "unit": "mm",
        "min": 0
@@ -2597,6 +2813,7 @@
        "label": "Independent support layer height",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Support layer uses layer height independent with object layer. This is to support customizing Z-gap and save print time. This option will be invalid when the prime tower is enabled."
       }
      ]
@@ -2609,6 +2826,7 @@
        "label": "Tip Diameter",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Branch tip diameter for organic supports.",
        "unit": "mm"
       },
@@ -2617,6 +2835,7 @@
        "label": "Tree support branch distance",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This setting determines the distance between neighboring tree support nodes.",
        "unit": "mm",
        "min": 1,
@@ -2627,6 +2846,7 @@
        "label": "Tree support branch distance",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This setting determines the distance between neighboring tree support nodes.",
        "unit": "mm",
        "min": 1,
@@ -2637,6 +2857,7 @@
        "label": "Branch Density",
        "type": "percent",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Adjusts the density of the support structure used to generate the tips of the branches. A higher value results in better overhangs but the supports are harder to remove, thus it is recommended to enable top support interfaces instead of a high branch density value if dense interfaces are needed.",
        "unit": "%",
        "min": 5
@@ -2646,6 +2867,7 @@
        "label": "Tree support branch diameter",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This setting determines the initial diameter of support nodes.",
        "unit": "mm",
        "min": 1,
@@ -2656,6 +2878,7 @@
        "label": "Tree support branch diameter",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This setting determines the initial diameter of support nodes.",
        "unit": "mm",
        "min": 1,
@@ -2666,6 +2889,7 @@
        "label": "Branch Diameter Angle",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The angle of the branches' diameter as they gradually become thicker towards the bottom. An angle of 0 will cause the branches to have uniform thickness over their length. A bit of an angle can increase stability of the organic support.",
        "unit": "°",
        "min": 0,
@@ -2676,6 +2900,7 @@
        "label": "Tree support branch angle",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This setting determines the maximum overhang angle that the branches of tree support are allowed to make. If the angle is increased, the branches can be printed more horizontally, allowing them to reach farther.",
        "unit": "°",
        "min": 0,
@@ -2686,6 +2911,7 @@
        "label": "Tree support branch angle",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This setting determines the maximum overhang angle that the branches of tree support are allowed to make. If the angle is increased, the branches can be printed more horizontally, allowing them to reach farther.",
        "unit": "°",
        "min": 0,
@@ -2696,6 +2922,7 @@
        "label": "Preferred Branch Angle",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The preferred angle of the branches, when they do not have to avoid the model. Use a lower angle to make them more vertical and more stable. Use a higher angle for branches to merge faster.",
        "unit": "°",
        "min": 10,
@@ -2705,12 +2932,14 @@
        "key": "tree_support_auto_brim",
        "label": "Auto brim width",
        "type": "bool",
+       "scope": "object",
        "tooltip": "Enabling this option means the width of the brim for tree support will be automatically calculated."
       },
       {
        "key": "tree_support_brim_width",
        "label": "Tree support brim width",
        "type": "float",
+       "scope": "object",
        "tooltip": "Distance from tree branch to the outermost brim line.",
        "min": 0
       }
@@ -3017,18 +3246,21 @@
        "key": "flush_into_infill",
        "label": "Flush into objects' infill",
        "type": "bool",
+       "scope": "object",
        "tooltip": "Purging after filament change will be done inside objects' infills. This may lower the amount of waste and decrease the print time. If the walls are printed with transparent filament, the mixed color infill will be seen outside. It will not take effect, unless the prime tower is enabled."
       },
       {
        "key": "flush_into_objects",
        "label": "Flush into this object",
        "type": "bool",
+       "scope": "object",
        "tooltip": "This object will be used to purge the nozzle after a filament change to save filament and decrease the print time. Colors of the objects will be mixed as a result. It will not take effect unless the prime tower is enabled."
       },
       {
        "key": "flush_into_support",
        "label": "Flush into objects' support",
        "type": "bool",
+       "scope": "object",
        "tooltip": "Purging after filament change will be done inside objects' support. This may lower the amount of waste and decrease the print time. It will not take effect, unless the prime tower is enabled."
       }
      ]
@@ -3041,6 +3273,7 @@
        "label": "Use beam interlocking",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Generate interlocking beam structure at the locations where different filaments touch. This improves the adhesion between filaments, especially models printed in different materials."
       },
       {
@@ -3048,6 +3281,7 @@
        "label": "Interface shells",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Force the generation of solid shells between adjacent materials/volumes. Useful for multi-extruder prints with translucent materials or manual soluble support material."
       },
       {
@@ -3055,6 +3289,7 @@
        "label": "Maximum width of a segmented region",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Maximum width of a segmented region. Zero disables this feature.",
        "unit": "mm",
        "min": 0
@@ -3064,6 +3299,7 @@
        "label": "Interlocking depth of a segmented region",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Interlocking depth of a segmented region. It will be ignored if \"mmu_segmented_region_max_width\" is zero or if \"mmu_segmented_region_interlocking_depth\" is bigger than \"mmu_segmented_region_max_width\". Zero disables this feature.",
        "unit": "mm",
        "min": 0
@@ -3073,6 +3309,7 @@
        "label": "Interlocking beam width",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The width of the interlocking structure beams.",
        "unit": "mm",
        "min": 0.01
@@ -3082,6 +3319,7 @@
        "label": "Interlocking direction",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Orientation of interlock beams.",
        "unit": "°",
        "min": 0,
@@ -3092,6 +3330,7 @@
        "label": "Interlocking beam layers",
        "type": "int",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The height of the beams of the interlocking structure, measured in number of layers. Less layers is stronger, but more prone to defects.",
        "min": 1
       },
@@ -3100,6 +3339,7 @@
        "label": "Interlocking depth",
        "type": "int",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The distance from the boundary between filaments to generate interlocking structure, measured in cells. Too few cells will result in poor adhesion.",
        "min": 1
       },
@@ -3108,6 +3348,7 @@
        "label": "Interlocking boundary avoidance",
        "type": "int",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The distance from the outside of a model where interlocking structures will not be generated, measured in cells.",
        "min": 0
       }
@@ -3169,6 +3410,7 @@
        "label": "Skirt start point",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Angle from the object center to skirt start point. Zero is the most right position, counter clockwise is positive angle.",
        "unit": "°",
        "min": -180,
@@ -3224,6 +3466,7 @@
        "key": "brim_type",
        "label": "Brim type",
        "type": "enum",
+       "scope": "object",
        "tooltip": "This controls the generation of the brim at outer and/or inner side of models. Auto means the brim width is analyzed and calculated automatically.",
        "choices": [
         [
@@ -3260,6 +3503,7 @@
        "key": "brim_width",
        "label": "Brim width",
        "type": "float",
+       "scope": "object",
        "tooltip": "Distance from model to the outermost brim line.",
        "unit": "mm",
        "min": 0,
@@ -3270,6 +3514,7 @@
        "label": "Brim-object gap",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "A gap between innermost brim line and object can make brim be removed more easily.",
        "unit": "mm",
        "min": 0,
@@ -3280,6 +3525,7 @@
        "label": "Brim flow ratio",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "This factor affects the amount of material for brims.\n\nThe actual brim flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.\n\nNote: The resulting value will not be affected by the first-layer flow ratio.",
        "min": 0,
        "max": 2
@@ -3289,6 +3535,7 @@
        "label": "Brim follows compensated outline",
        "type": "bool",
        "advanced": true,
+       "scope": "object",
        "tooltip": "When enabled, the brim is aligned with the first-layer perimeter geometry after Elephant Foot Compensation is applied.\nThis option is intended for cases where Elephant Foot Compensation significantly alters the first-layer footprint.\n\nIf your current setup already works well, enabling it may be unnecessary and can cause the brim to fuse with upper layers."
       },
       {
@@ -3303,6 +3550,7 @@
        "label": "Brim ear max angle",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Maximum angle to let a brim ear appear.\nIf set to 0, no brim will be created.\nIf set to ~180, brim will be created on everything but straight sections.",
        "unit": "°",
        "min": 0,
@@ -3313,6 +3561,7 @@
        "label": "Brim ear detection radius",
        "type": "float",
        "advanced": true,
+       "scope": "object",
        "tooltip": "The geometry will be decimated before detecting sharp angles. This parameter indicates the minimum length of the deviation for the decimation.\n0 to deactivate.",
        "unit": "mm",
        "min": 0
@@ -3327,6 +3576,7 @@
        "label": "Slicing Mode",
        "type": "enum",
        "advanced": true,
+       "scope": "object",
        "tooltip": "Use \"Even-odd\" for 3DLabPrint airplane models. Use \"Close holes\" to close all holes in the model.",
        "choices": [
         [
@@ -3448,6 +3698,7 @@
        "key": "fuzzy_skin",
        "label": "Fuzzy Skin",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Randomly jitter while printing the wall, so that the surface has a rough look. This setting controls the fuzzy position.",
        "choices": [
         [
@@ -3480,6 +3731,7 @@
        "key": "fuzzy_skin_mode",
        "label": "Fuzzy skin generator mode",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Fuzzy skin generation mode. Works only with Arachne!\nDisplacement: Сlassic mode when the pattern is formed by shifting the nozzle sideways from the original path.\nExtrusion: The mode when the pattern formed by the amount of extruded plastic. This is the fast and straight algorithm without unnecessary nozzle shake that gives a smooth pattern. But it is more useful for forming loose walls in the entire they array.\nCombined: Joint mode [Displacement] + [Extrusion]. The appearance of the walls is similar to [Displacement] Mode, but it leaves no pores between the perimeters.\n\nAttention! The [Extrusion] and [Combined] modes works only the fuzzy_skin_thickness parameter not more than the thickness of printed loop. At the same time, the width of the extrusion for a particular layer should also not be below a certain level. It is usually equal 15-25%% of a layer height. Therefore, the maximum fuzzy skin thickness with a perimeter width of 0.4 mm and a layer height of 0.2 mm will be 0.4-(0.2*0.25)=±0.35mm! If you enter a higher parameter than this, the error Flow::spacing() will displayed, and the model will not be sliced. You can choose this number until this error is repeated.",
        "choices": [
         [
@@ -3500,6 +3752,7 @@
        "key": "fuzzy_skin_noise_type",
        "label": "Fuzzy skin noise type",
        "type": "enum",
+       "scope": "part",
        "tooltip": "Noise type to use for fuzzy skin generation:\nClassic: Classic uniform random noise.\nPerlin: Perlin noise, which gives a more consistent texture.\nBillow: Similar to perlin noise, but clumpier.\nRidged Multifractal: Ridged noise with sharp, jagged features. Creates marble-like textures.\nVoronoi: Divides the surface into voronoi cells, and displaces each one by a random amount. Creates a patchwork texture.\nRipple: Uniform ripple pattern that ripples left and right of the original path. Repeating pattern, woven appearance.",
        "choices": [
         [
@@ -3532,6 +3785,7 @@
        "key": "fuzzy_skin_point_distance",
        "label": "Fuzzy skin point distance",
        "type": "float",
+       "scope": "part",
        "tooltip": "The average distance between the random points introduced on each line segment.",
        "unit": "mm"
       },
@@ -3539,6 +3793,7 @@
        "key": "fuzzy_skin_thickness",
        "label": "Fuzzy skin thickness",
        "type": "float",
+       "scope": "part",
        "tooltip": "The width within which to jitter. It's advised to be below outer wall line width.",
        "unit": "mm",
        "min": 0,
@@ -3549,6 +3804,7 @@
        "label": "Fuzzy skin feature size",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The base size of the coherent noise features, in mm. Higher values will result in larger features.",
        "unit": "mm",
        "max": 500
@@ -3558,6 +3814,7 @@
        "label": "Fuzzy Skin Noise Octaves",
        "type": "int",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The number of octaves of coherent noise to use. Higher values increase the detail of the noise, but also increase computation time.",
        "min": 1,
        "max": 10
@@ -3567,6 +3824,7 @@
        "label": "Fuzzy skin noise persistence",
        "type": "float",
        "advanced": true,
+       "scope": "part",
        "tooltip": "The decay rate for higher octaves of the coherent noise. Lower values will result in smoother noise.",
        "max": 1
       },
@@ -3575,6 +3833,7 @@
        "label": "Number of ripples per layer",
        "type": "int",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Controls how many full cycles of ripples will be added per layer.",
        "min": 1
       },
@@ -3583,6 +3842,7 @@
        "label": "Ripple offset",
        "type": "percent",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Shifts the ripple phase forward along the print path by the specified percentage of a wavelength each layer period.\n- 0% keeps every layer identical.\n- 50% shifts the pattern by half a wavelength, effectively inverting the phase.\n- 100% shifts the pattern by a full wavelength, returning to the original phase.\n\nThe shift is applied once every number of layers set by Layers between ripple offset, so layers within the same group are printed identically.",
        "unit": "%",
        "min": 0,
@@ -3593,6 +3853,7 @@
        "label": "Layers between ripple offset",
        "type": "int",
        "advanced": true,
+       "scope": "part",
        "tooltip": "Specifies how many consecutive layers share the same ripple phase before the offset is applied.\nFor example:\n- 1 = Layer 1 is printed with the base ripple pattern, then layer 2 is shifted by the configured offset, then layer 3 returns to the base pattern, and so on.\n- 3 = Layers 1 to 3 are printed with the base ripple pattern, then layers 4 to 6 are shifted by the configured offset, then layers 7 to 9 return to the base pattern, etc.",
        "min": 1
       },
@@ -3600,6 +3861,7 @@
        "key": "fuzzy_skin_first_layer",
        "label": "Apply fuzzy skin to first layer",
        "type": "bool",
+       "scope": "part",
        "tooltip": "Whether to apply fuzzy skin on the first layer."
       }
      ]

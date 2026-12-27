@@ -7,6 +7,7 @@ only reachable on the compose network. Standard library only.
     GET  /options?printer=u1&path=..   presets to choose from, sensible defaults
     POST /objects {"paths": [..]}      the objects/bodies to give filaments to (see objects.py)
     POST /objects/mesh {"paths": [..]} their triangles for the preview (binary)
+    POST /ready {"path": ..}           the file as a 3MF that carries its print settings
     POST /jobs                         queue a slice; returns {"id": ...}
     GET  /jobs                         recent jobs
     GET  /jobs/<id>                    one job: state, message, outputs, log tail
@@ -376,6 +377,7 @@ class Job:
     keep_positions: bool = True  # STLs together: as parts of one object (colours of one model)
     copies: int = 1  # the whole plate this many times, laid out by the slicer (--arrange)
     overrides: dict = field(default_factory=dict)  # process setting -> value, over the preset / project
+    object_settings: dict = field(default_factory=dict)  # file relpath -> its own print settings
     orient: dict = field(default_factory=dict)  # STL relpath -> saved rotation (9 numbers, see orient.py)
     auto_orient: bool = False  # turn STLs without a saved rotation to the least overhang
     scale: tuple | None = None  # (x, y, z) factors on the bed's axes, after orienting; None = as is
@@ -441,6 +443,44 @@ def clean_overrides(value) -> dict:
             raise BadRequest(f"Bad value for {key}")
         out[key] = items if isinstance(v, list) else items[0]
     return out
+
+
+def clean_object_settings(value) -> dict:
+    """{file relpath: {"object": {setting: value}, "part": {..}}} from a request:
+    settings only that file's pieces get, over the process preset."""
+    if not value:
+        return {}
+    if not isinstance(value, dict) or len(value) > 32:
+        raise BadRequest("object_settings must map files to settings")
+    out = {}
+    for rel, s in value.items():
+        library_path(str(rel))
+        if not isinstance(s, dict) or set(s) - {"object", "part"}:
+            raise BadRequest("object_settings must hold object and part settings")
+        out[str(rel)] = {k: {a: b[0] if isinstance(b, list) else b for a, b in clean_overrides(v).items()}
+                         for k, v in s.items()}
+    return out
+
+
+def ready_3mf(body: dict) -> bytes:
+    """An STL (turned to its saved print orientation, otherwise as the file
+    lies) or a 3MF, as a 3MF that carries its print settings."""
+    rel = str(body.get("path", ""))
+    src = library_path(rel)
+    settings = clean_object_settings({rel: body.get("settings") or {}})[rel]
+    WORK.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="ready-", dir=WORK))
+    try:
+        dst = work / "ready.3mf"
+        if src.suffix.lower() == ".stl":
+            O.ready_3mf(oriented([src], clean_orient(body.get("orient")), False)[0], dst, src.stem, settings)
+        else:
+            O.settings_3mf(src, dst, settings)
+        return dst.read_bytes()
+    except (O.ObjectsError, ET.ParseError, zipfile.BadZipFile) as exc:
+        raise BadRequest(str(exc)) from exc
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 # The Slice dialog's Temperatures: field -> (filament key, lowest, highest).
@@ -597,6 +637,7 @@ def submit(body: dict, *, preview_only: bool = False) -> Job:
         extra_paths=extra, assign=assign, colours=[str(c).upper() for c in colours],
         keep_positions=bool(body.get("keep_positions", True)), copies=copies,
         overrides=clean_overrides(body.get("overrides")),
+        object_settings=clean_object_settings(body.get("object_settings")),
         orient=clean_orient(body.get("orient")), auto_orient=bool(body.get("auto_orient")),
         temps=clean_temps(body.get("temps")), scale=scale,
         pause_layers=pause_layers,
@@ -913,7 +954,9 @@ def copies_bed(job: Job, work: Path) -> dict | None:
     gap = L.GAP
     if job.by_object:
         gap = max(gap, L.clearance(machine, process)["radius"] + 1)
-    return {"area": L.bed_of(machine), "gap": gap, "margin": L.brim(process)}
+    # A part's own brim can be wider than the plate's.
+    brims = [L.brim({**process, **s.get("object", {})}) for s in job.object_settings.values()]
+    return {"area": L.bed_of(machine), "gap": gap, "margin": max([L.brim(process), *brims])}
 
 
 def run_job(job: Job) -> None:
@@ -948,7 +991,8 @@ def run_job(job: Job) -> None:
         if job.mode == "presets":
             args += build_settings(job, printer, work, info)
         # Several STLs, or one with several bodies, become a 3MF with a filament per piece.
-        combine = info.kind == "stl" and (bool(job.extra_paths or job.assign or job.custom_skin) or job.copies > 1)
+        combine = info.kind == "stl" and (
+            bool(job.extra_paths or job.assign or job.custom_skin or job.object_settings) or job.copies > 1)
         if rebuild:
             args[args.index("--slice") + 1] = "0"  # only the chosen plate is in the rebuilt file
         if printer.output == "gcode.3mf":
@@ -957,6 +1001,10 @@ def run_job(job: Job) -> None:
         # settings. (Removing the project settings from the 3MF instead makes
         # the slicer crash.)
         inp = work / ("input" + src.suffix.lower())
+        own = [job.object_settings.get(p, {}) for p in [job.path, *job.extra_paths]]
+        for rel, s in job.object_settings.items():
+            job.log += f"print settings of {Path(rel).name}: " + ", ".join(
+                f"{k}={v}" for g in s.values() for k, v in g.items()) + "\n"
         # STLs turned to their saved print orientation, or auto-oriented
         # (the same rotated copies the slice dialog's preview showed).
         stl_paths = [src] + [library_path(x, (".stl",)) for x in job.extra_paths]
@@ -972,7 +1020,8 @@ def run_job(job: Job) -> None:
         if rebuild:
             try:
                 paths = stl_paths
-                placed = O.plate_3mf(paths, job.assign, inp, job.keep_positions, job.plate, job.copies, bed, job.scale)
+                placed = O.plate_3mf(paths, job.assign, inp, job.keep_positions, job.plate, job.copies, bed, job.scale,
+                                     settings=own)
             except O.ObjectsError as exc:
                 raise RuntimeError(str(exc)) from exc
             if info.printer_model:
@@ -994,6 +1043,9 @@ def run_job(job: Job) -> None:
             if job.assign:
                 source = work / "assigned.3mf"
                 O.assign_3mf(src, source, job.assign)
+            if own[0]:
+                O.settings_3mf(source, work / "settings.3mf", own[0])
+                source = work / "settings.3mf"
             machine_file = work / "machine.json"
             nozzles = len(json.loads(machine_file.read_text()).get("nozzle_diameter") or [1]) if machine_file.exists() else 1
             # Presets mode: process.json already has the changed settings.
@@ -1023,7 +1075,7 @@ def run_job(job: Job) -> None:
 
             try:
                 placed = O.plate_3mf(stl_paths, job.assign, inp, job.keep_positions, copies=job.copies, bed=bed,
-                                     scale=job.scale, mesh_transform=texture_mesh if skin else None)
+                                     scale=job.scale, mesh_transform=texture_mesh if skin else None, settings=own)
             except O.ObjectsError as exc:
                 raise RuntimeError(str(exc)) from exc
             except S.SkinError as exc:
@@ -1502,6 +1554,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise BadRequest(str(exc)) from exc
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(blob)))
+                self.end_headers()
+                self.wfile.write(blob)
+                return None
+            if method == "POST" and url.path == "/ready":
+                blob = ready_3mf(self._body())
+                self.send_response(200)
+                self.send_header("Content-Type", "model/3mf")
                 self.send_header("Content-Length", str(len(blob)))
                 self.end_headers()
                 self.wfile.write(blob)

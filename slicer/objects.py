@@ -589,7 +589,8 @@ def esc(s) -> str:
 
 def plate_3mf(paths: list[Path], assign: dict, dst: Path, keep_positions: bool = True, plate: int = 0,
               copies: int = 1, bed: dict | None = None, scale: tuple | None = None,
-              mesh_transform: Callable[[array], array] | None = None) -> bool:
+              mesh_transform: Callable[[array], array] | None = None,
+              settings: list[dict] | None = None) -> bool:
     """A plain 3MF of what goes on the plate: a project 3MF's printed meshes
     and/or STLs (split into bodies), a filament per piece from ``assign``
     (0 = leave it off the plate).
@@ -611,7 +612,10 @@ def plate_3mf(paths: list[Path], assign: dict, dst: Path, keep_positions: bool =
     slicer arrange them.
 
     ``scale`` (x, y, z factors on the bed's axes) resizes every piece; pieces
-    keep their places relative to each other (scaled about one origin)."""
+    keep their places relative to each other (scaled about one origin).
+
+    ``settings``: per path, the print settings its pieces carry (see
+    write_3mf)."""
     items = items_for(paths)
     if not is_unscaled(scale):
         for it in items:
@@ -644,7 +648,7 @@ def plate_3mf(paths: list[Path], assign: dict, dst: Path, keep_positions: bool =
         else:
             name = stems.get(g) or next((p.stem for p in paths if p.suffix.lower() == ".stl"), "STLs")
         named.append((name, members))
-    return write_3mf(named, assign, dst, paths[0].stem, max(1, int(copies or 1)), bed)
+    return write_3mf(named, assign, dst, paths[0].stem, max(1, int(copies or 1)), bed, settings)
 
 
 def stls_to_3mf(paths: list[Path], assign: dict, dst: Path, keep_positions: bool) -> None:
@@ -656,14 +660,26 @@ def rebuild_3mf(src: Path, assign: dict, dst: Path, plate: int = 0) -> None:
 
 
 def write_3mf(groups: list[tuple[str, list[Item]]], assign: dict, dst: Path, title: str, copies: int = 1,
-              bed: dict | None = None) -> bool:
+              bed: dict | None = None, settings: list[dict] | None = None) -> bool:
     """One object per group, one part per item, filament per part from
     ``assign`` (else the item's own). Objects are centred on their origin;
     slice with --arrange so the slicer places them. ``copies`` > 1 writes
     each object that many times, each copy a full object with the same
     filaments (not instances: OrcaSlicer drops the settings of extra
     instances in a 3MF it didn't make).
-    ``bed``: place them spread over the bed instead (see plate_3mf)."""
+    ``bed``: place them spread over the bed instead (see plate_3mf).
+    ``settings``: per file (an item's "f<n>", or 0 for a project's objects)
+    {"object": {setting: value}, "part": {..}}: print settings that go on top
+    of the process preset for that file's pieces only. "object" ones (layer
+    height, brim, supports) can't differ between parts of one object, so there
+    the first file that has the setting decides."""
+    settings = settings or []
+
+    def own(it: Item) -> dict:
+        m = re.match(r"f(\d+)", it.key)
+        n = int(m.group(1)) if m else 0
+        return (settings[n] if n < len(settings) else None) or {}
+
     resources, build, config = [], [], []
     next_id = 1
     boxes = []
@@ -688,6 +704,16 @@ def write_3mf(groups: list[tuple[str, list[Item]]], assign: dict, dst: Path, tit
         # Each object centred on its own origin, lowest point on the plate.
         shift = (-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2])
         first = _slot(assign.get(group[0].key), group[0].extruder)
+        mine = [own(it) for it in group]
+        obj_set: dict = {}
+        for s in mine:
+            obj_set = {**s.get("object", {}), **obj_set}
+        # The same for every part: on the object, where the slicers show them.
+        same = all(s.get("part", {}) == mine[0].get("part", {}) for s in mine)
+        if same:
+            obj_set.update(mine[0].get("part", {}))
+        obj_xml = _settings_xml(obj_set, "  ")
+        part_xml = ["" if same else _settings_xml(s.get("part", {}), "   ") for s in mine]
         # Every copy is its own object with its own parts and settings.
         # OrcaSlicer splits extra instances of an object in a 3MF it didn't
         # write into new objects without the per-object/part settings
@@ -696,7 +722,7 @@ def write_3mf(groups: list[tuple[str, list[Item]]], assign: dict, dst: Path, tit
         meshes = [_mesh_xml(0, it.name, it.tris, shift) for it in group]  # id swapped per copy
         for c in range(copies):
             part_ids, parts_cfg = [], []
-            for it, mesh in zip(group, meshes):
+            for it, mesh, extra in zip(group, meshes, part_xml):
                 pid = next_id
                 next_id += 1
                 resources.append(mesh.replace(' <object id="0"', ' <object id="%d"' % pid, 1))
@@ -704,7 +730,8 @@ def write_3mf(groups: list[tuple[str, list[Item]]], assign: dict, dst: Path, tit
                 ext = _slot(assign.get(it.key), it.extruder)
                 parts_cfg.append('  <part id="%d" subtype="normal_part">\n   <metadata key="name" value="%s"/>\n'
                                  '   <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
-                                 '   <metadata key="extruder" value="%d"/>\n  </part>\n' % (pid, esc(it.name), ext))
+                                 '   <metadata key="extruder" value="%d"/>\n%s  </part>\n'
+                                 % (pid, esc(it.name), ext, extra))
             oid = next_id
             next_id += 1
             comps = "".join('   <component objectid="%d"/>\n' % p for p in part_ids)
@@ -713,8 +740,8 @@ def write_3mf(groups: list[tuple[str, list[Item]]], assign: dict, dst: Path, tit
             x, y = places[g][c] if places else (128 + g * 10, 128 + c * 5)
             build.append('  <item objectid="%d" transform="1 0 0 0 1 0 0 0 1 %.3f %.3f 0" printable="1"/>\n'
                          % (oid, x, y))
-            config.append(' <object id="%d">\n  <metadata key="name" value="%s"/>\n  <metadata key="extruder" value="%d"/>\n%s </object>\n'
-                          % (oid, esc(name), first, "".join(parts_cfg)))
+            config.append(' <object id="%d">\n  <metadata key="name" value="%s"/>\n  <metadata key="extruder" value="%d"/>\n%s%s </object>\n'
+                          % (oid, esc(name), first, obj_xml, "".join(parts_cfg)))
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '
              'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
              ' <metadata name="Title">%s</metadata>\n<resources>\n%s</resources>\n<build>\n%s</build>\n</model>\n'
@@ -735,6 +762,56 @@ def write_3mf(groups: list[tuple[str, list[Item]]], assign: dict, dst: Path, tit
         z.writestr(MODEL, model)
         z.writestr(MODEL_SETTINGS, cfg)
     return places is not None
+
+
+def _settings_xml(values: dict, indent: str) -> str:
+    return "".join('%s<metadata key="%s" value="%s"/>\n' % (indent, esc(k), esc(v)) for k, v in values.items())
+
+
+def ready_3mf(stl: Path, dst: Path, name: str, settings: dict) -> None:
+    """One STL as a plain 3MF that carries its print settings, for a desktop
+    slicer: one object, no printer or filament profile, so the slicer keeps
+    the ones that are picked in it."""
+    tris = read_stl(stl)
+    if not len(tris):
+        raise ObjectsError(f"{name} has no triangles")
+    write_3mf([(name, [Item("f0", name, tris=tris)])], {}, dst, name, settings=[settings])
+
+
+def settings_3mf(src: Path, dst: Path, settings: dict) -> None:
+    """Copy a 3MF, giving every object in it these print settings. They
+    replace the object's (and its printed parts') own values for them;
+    modifiers and everything else stay."""
+    values = {**settings.get("object", {}), **settings.get("part", {})}
+
+    def drop(el: ET.Element) -> None:
+        for m in [m for m in el.findall("metadata") if m.get("key") in values]:
+            el.remove(m)
+
+    with zipfile.ZipFile(src) as zin:
+        root = _settings(zin)
+        if root is None:
+            root = ET.Element("config")
+        have = {o.get("id"): o for o in root.findall("object")}
+        build = ET.fromstring(zin.read(MODEL)).find(NS + "build") if MODEL in zin.namelist() else None
+        ids = dict.fromkeys(it.get("objectid") for it in (build if build is not None else []) if it.get("objectid"))
+        for n, oid in enumerate([i for i in ids if i not in have]):
+            have[oid] = ET.Element("object", {"id": oid})
+            root.insert(n, have[oid])  # before plates/assemble blocks
+        for obj in have.values():
+            drop(obj)
+            at = 1 if obj.find("metadata") is not None else 0  # the name stays first, as the slicers write it
+            for k, v in reversed(values.items()):
+                obj.insert(at, ET.Element("metadata", {"key": k, "value": str(v)}))
+            for part in obj.findall("part"):
+                if part.get("subtype", "normal_part") == "normal_part":
+                    drop(part)
+        data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                if item.filename != MODEL_SETTINGS:
+                    zout.writestr(item, zin.read(item))
+            zout.writestr(MODEL_SETTINGS, data)
 
 
 def _slot(value, default: int) -> int:

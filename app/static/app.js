@@ -24,6 +24,7 @@ import { settingsPage } from "./temps.js";
 import { usagePage } from "./usage.js";
 import { matchesPartQuery, pieceKey, sectionedGroups, stlStem, stlSubdir, UNSORTED } from "./parts.js";
 import { openPictures } from "./pictures.js";
+import { hasSettings, openPartSettings, settingsOf, summaryHtml } from "./partsettings.js";
 
 const view = document.getElementById("view");
 const statusEl = document.getElementById("status");
@@ -507,11 +508,12 @@ async function loadPrefs() {
 }
 const slicerName = () => SLICERS[PREFS?.slicer || "snapmaker"].name;
 
-async function openInSlicer(fileId, button) {
+// ready: the 3MF with the part's print settings in it, instead of the file itself.
+async function openInSlicer(fileId, button, ready = false) {
   const s = SLICERS[PREFS?.slicer] || SLICERS.snapmaker;
   if (button) button.disabled = true;
   try {
-    const { path } = await api(`/api/files/${fileId}/link`, { method: "POST" });
+    const { path } = await api(`/api/files/${fileId}/link${ready ? "?ready=1" : ""}`, { method: "POST" });
     location.href = s.link(new URL(path, location.href).href);
     const tip = PREFS?.slicer === "bambu"
       ? `Opening in Bambu Studio. If nothing happens, run <code>scripts\\install-slicer-links.cmd</code> once on this PC, or use Download.`
@@ -563,7 +565,8 @@ function projectFileHtml(f) {
       <button class="small${slicerPrinters().length ? " ghost" : ""}" data-open="${f.id}">Open in<span class="slicer-name">${esc(slicerName())}</span></button>
       <a class="button small ghost" href="${fileUrl(f.id, true)}">Download</a>
       <button type="button" class="small ghost danger-text" data-delete-file="${f.id}" data-file-name="${esc(f.name)}" title="Delete this file (print history stays)">Delete</button>
-    </div></div>`;
+    </div>
+    <div class="print-settings" data-settings-for="${f.id}"></div></div>`;
 }
 
 // OpenSCAD / FreeCAD sources: the Customize dialog renders STLs on the NAS.
@@ -748,6 +751,7 @@ async function modelPage(id) {
       <span class="part-meta">
         <span class="part-orient" title="Saved print orientation"${hasOrient ? "" : " hidden"}></span>
         ${hasProj ? `<span class="part-tag" title="Has editable project 3MF">3MF</span>` : ""}
+        <span class="part-tag" data-settings-tag="${f.id}" title="Has its own print settings"${hasSettings(settingsOf(m.print_settings, f.id)) ? "" : " hidden"}>Settings</span>
         <span class="part-size">${fmtSize(f.size)}</span>
       </span>
     </button></div>`;
@@ -861,6 +865,29 @@ async function modelPage(id) {
         set: { name: build.name, parts: parts.map((p) => ({ id: p.id, qty: p.qty })) },
       });
     },
+  });
+  // Each part's print settings: what it should be printed with (partsettings.js).
+  async function paintSettings() {
+    view.querySelectorAll("[data-settings-tag]").forEach((el) =>
+      (el.hidden = !hasSettings(settingsOf(m.print_settings, el.dataset.settingsTag))));
+    for (const el of view.querySelectorAll("[data-settings-for]")) {
+      const id = el.dataset.settingsFor, s = settingsOf(m.print_settings, id), has = hasSettings(s);
+      const text = has ? await summaryHtml(s) : "";
+      el.innerHTML = `<span class="ps-text"><span class="ps-title">Print settings</span> ${has
+        ? `${text}${s.source === "model" ? ' <small class="muted">for every part</small>' : ""}${s.note ? `<small class="ps-note">${esc(s.note)}</small>` : ""}`
+        : `<small class="muted">None. Whatever preset you slice with.</small>`}</span>
+        <button type="button" class="small ghost" data-edit-settings="${id}" title="Walls, infill, brim and more for this part. Used every time it's sliced">${has ? "Edit" : "Add settings"}</button>
+        ${has && slicerPrinters().length ? `<button type="button" class="small ghost" data-open="${id}" data-ready title="Open it in your slicer with these settings already on the part">Open in <span class="slicer-name">${esc(slicerName())}</span> with settings</button>
+        <a class="button small ghost" href="/api/files/${id}/ready" title="A 3MF with these settings on the part, lying as saved under Print orientation (else as the file lies)">Download .3mf with settings</a>` : ""}`;
+    }
+  }
+  paintSettings();
+  view.querySelector(".model-layout").addEventListener("fpick", paintSettings);
+  view.querySelector(".model-layout").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-edit-settings]");
+    const f = b && m.files.find((x) => x.id === b.dataset.editSettings);
+    if (f) openPartSettings({ file: f, model: m, all: m.print_settings, several: rawStls.length + projects.length > 1,
+      onSaved: (fresh) => { m.print_settings = fresh; paintSettings(); } });
   });
   hydrateStlCovers(view);
   historyCtx([m]).then((ctx) => historyPanel(document.getElementById("history"), m.id, ctx));
@@ -1280,6 +1307,7 @@ async function modelPage(id) {
            then save the project next to the STL.</p>`}
       ${unlinked.length ? `<h3 class="sub-head">Other project files in this model</h3>${filePicker(`src:${m.id}:other`, unlinked, projectFileHtml)}` : ""}`;
     hydrateToolpathThumbs(sources);
+    paintSettings();
   }
   // Ticked parts slice together (and show together in the preview, a colour
   // each). The highlighted tile is the one the buttons below act on.
@@ -1521,8 +1549,10 @@ async function modelPage(id) {
           <span class="stl-delete-btn" data-delete-row>${deleteBtnHtml()}</span>
         </div>
       </div>
+      <div class="print-settings" data-settings-for="${f.id}"></div>
       <div class="made-with" data-made-with hidden></div>`;
     showSources(f);
+    paintSettings();
     findCustomizeScope(f);
     current = f;
     laying = false;
@@ -2195,7 +2225,7 @@ document.getElementById("rescan").addEventListener("click", async (e) => {
 // Slicer buttons and the slicer picker live in panels that get re-rendered.
 view.addEventListener("click", (e) => {
   const b = e.target.closest("[data-open]");
-  if (b) openInSlicer(b.dataset.open, b);
+  if (b) openInSlicer(b.dataset.open, b, "ready" in b.dataset);
 });
 view.addEventListener("change", async (e) => {
   if (e.target.id !== "slicer-pick") return;

@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from . import process_settings as PS
 from .formats import gcode_made_with
+from .part_settings import split_scopes
 
 log = logging.getLogger("printpantry.slicing")
 SLICEABLE = ("project3mf", "stl")
@@ -41,6 +42,7 @@ class SliceRequest(BaseModel):
     overrides: dict = {}  # process setting -> value (see process_settings.py)
     # Per filament slot: nozzle / nozzle_first / bed / bed_first in °C (only the changed ones).
     temps: list[dict] = []
+    part_settings: bool = True  # each part prints with its own saved settings (part_settings.py)
     author_profile: bool = False  # presets mode: carry the 3MF's own process settings over first
     # Send the result to the printer when it's sliced (the user ticked "bed is clear").
     save_copy: bool = False
@@ -104,12 +106,14 @@ class SlicerClient:
 
 def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
                 presets: PS.ProcessPresets | None = None, hub=None, on_start=None,
-                orientation=None) -> APIRouter:
+                orientation=None, part_settings=None) -> APIRouter:
     """``resolve(file_id)`` -> (LibFile, Path) or 404; ``rescan()`` scans the library (blocking);
     ``flow_ratios(printer)`` -> {filament preset: calibrated flow ratio};
     ``presets``: saved process settings per printer;
     ``hub`` / ``on_start``: for "print when sliced" (see printers.api.send_print);
-    ``orientation(file_id)`` -> the STL's saved print rotation or None."""
+    ``orientation(file_id)`` -> the STL's saved print rotation or None;
+    ``part_settings(file_id)`` -> the file's saved print settings or None."""
+    part_settings = part_settings or (lambda file_id: None)
     flow_ratios = flow_ratios or (lambda printer: {})
     orientation = orientation or (lambda file_id: None)
     router = APIRouter(prefix="/api/slicer")
@@ -182,7 +186,8 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
             old, _ = resolve(req.replace_file)
             if not req.save_copy or old.kind not in ("gcode", "sliced3mf") or old.printer != req.printer:
                 raise HTTPException(400, "Only a print file for the same printer can be replaced")
-        body = req.model_dump(exclude={"file_id", "extra_files", "author_profile", "replace_file"}, exclude_none=True)
+        body = req.model_dump(exclude={"file_id", "extra_files", "author_profile", "replace_file", "part_settings"},
+                              exclude_none=True)
         if old:
             body["replace_path"] = old.relpath
         body["path"] = f.relpath
@@ -197,6 +202,11 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
         if req.extra_files:
             body["extra_paths"] = [x.relpath for x in files[1:]]
         body["orient"] = saved_orient(files)
+        if req.part_settings:
+            own = {x.relpath: split_scopes((part_settings(x.id) or {}).get("overrides")) for x in files}
+            own = {rel: s for rel, s in own.items() if s}
+            if own:
+                body["object_settings"] = own
         if req.mode == "presets":
             saved = flow_ratios(req.printer)
             body["flow_ratios"] = {n: saved[n] for n in req.filaments if n in saved}

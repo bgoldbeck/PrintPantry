@@ -13,7 +13,7 @@ async function api(path, opts) {
 }
 
 let CATALOG = null;
-async function catalog() {
+export async function catalog() {
   if (!CATALOG) {
     CATALOG = await api("/static/process_catalog.json");
     CATALOG.byKey = {};
@@ -34,7 +34,7 @@ function remember(printerId, name) {
 }
 
 // How a value is shown in its input ("15%" -> "15" for percent settings).
-function shown(opt, v) {
+export function shown(opt, v) {
   if (v == null) return "";
   v = Array.isArray(v) ? v[0] : v;
   v = String(v);
@@ -49,7 +49,7 @@ function same(opt, a, b) {
   return a.endsWith("%") === b.endsWith("%") && a !== "" && b !== "" && !isNaN(na) && !isNaN(nb) && Math.abs(na - nb) < 1e-9;
 }
 // Would the app take this value? (A Bambu project can hold values OrcaSlicer rejects.)
-function acceptable(opt, v) {
+export function acceptable(opt, v) {
   const s = shown(opt, v);
   if (opt.type === "enum") return (opt.choices || []).some((c) => c[0] === s);
   if (opt.type === "bool") return s === "0" || s === "1";

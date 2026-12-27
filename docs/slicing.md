@@ -65,6 +65,26 @@ to match the highest toolhead used, with presets matching what's loaded.
 STLs are combined into a 3MF for the slicer (one part per body, filament per
 part). STLs over 600,000 triangles aren't split into bodies.
 
+### Print settings per part
+
+On the model page, **Print settings > Add settings** keeps what a part should be
+printed with: walls, infill, layer height, brim, supports and about 260 other
+settings, plus the filament and a note. They can count for one part, or for every
+part of the model without its own (also ones Customize makes later).
+
+- The Slice dialog uses them by itself. They go on the part, not the whole plate,
+  so parts with different settings can print together. Untick *Use the settings
+  saved for this part* to leave them out. It warns when another filament is picked.
+- They win over the same setting under *Settings* in that dialog. Height range
+  modifiers inside a project 3MF still win over them.
+- **Open in ... with settings** and **Download .3mf with settings** give a desktop
+  slicer the same part with the settings on the object, lying as saved under Print
+  orientation (else as the file lies). There is no printer, process or filament
+  profile in the file, so the slicer keeps its own. Pick the filament there.
+  If the slicer asks, open the file rather than importing only its geometry.
+- Settings for a whole plate (skirt, prime tower, first layer speed) can't belong
+  to a part. Set those in the Slice dialog.
+
 ### Preview layers
 
 Choose **Preview layers** in the Slice dialog to run OrcaSlicer with the current
