@@ -1266,7 +1266,6 @@ dialog.prompt-dialog h2 {
 button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
 .danger-text { color: #c0392b; }
 /* Process settings (OrcaSlicer's process tab) in the slice dialog */
-.proc-field { align-items: start; }
 .proc { display: grid; gap: 6px; min-width: 0; }
 .proc-head { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .proc-head select { width: 100%; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); }
@@ -1332,18 +1331,37 @@ button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
 .slice-cols > section { min-width: 0; }
 .slice-plate { display: grid; gap: 8px; align-content: start; }
 .slice-plate:empty { display: none; }
-.slice-settings .field { grid-template-columns: 100px 1fr; margin: 5px 0; }
-.slice-settings .field > span { white-space: nowrap; }
-.slice-settings .field.temps > span { white-space: normal; }
-.slice-settings .field:first-child { margin-top: 0; }
-.field-pair { display: grid; grid-template-columns: 1.35fr 1fr; gap: 0 12px; }
-.field-pair .field { grid-template-columns: auto 1fr; }
-.field-pair .field:first-child { grid-template-columns: 100px 1fr; }
+/* One grid for every setting: label on the left level with the first control,
+   everything else (notes and warnings too) in the wide column beside it. */
+.slice-cols { --label: 120px; }
+.slice-cols .field { grid-template-columns: var(--label) minmax(0, 1fr); gap: 2px 8px; margin: 4px 0; align-items: start; }
+.slice-cols .field > span:first-child { white-space: nowrap; line-height: 1.4; padding-top: 6px; }
+.slice-cols .field > :not(span:first-child) { grid-column: 2; min-width: 0; }
+.slice-cols .field > .check { margin: 0; padding-top: 6px; font-weight: 500; }
+.slice-cols .field > .check input { margin-left: 0; }
+.slice-cols .field small.hint { margin-top: 0; line-height: 1.35; }
+.slice-cols .field.temps > span:first-child { padding-top: 22px; }
+.slice-settings .field:first-child, .field-pair .field { margin-top: 0; }
+.slice-settings .field input[type="text"] { width: 100%; min-width: 0; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.field-pair { display: grid; grid-template-columns: 1.7fr 1fr; gap: 0 12px; }
+.slice-cols .field-pair .field:not(:first-child) { grid-template-columns: auto minmax(0, 1fr); }
 .slice-dialog .field select { padding: 6px 10px; }
 .slice-dialog .proc-groups { grid-template-columns: 1fr; max-height: 340px; }
 @media (min-width: 900px) {
   .slice-cols { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
-  .slice-cols:has(> .slice-plate:empty) { grid-template-columns: 1fr; }
+  /* Copies, scale and way up sit under the preview. With several pieces (or the
+     list of other files open) that side is the long one, so they go under the
+     settings instead, unless the settings editor is open there. */
+  .slice-cols { grid-template-rows: auto 1fr; row-gap: 0; }
+  .slice-cols > .slice-plate { grid-area: 1 / 1; }
+  .slice-cols > .plate-opts { grid-area: 2 / 1; --label: 64px; margin-top: 6px; }
+  .slice-cols > .slice-settings { grid-area: 1 / 2 / span 2; }
+  .slice-cols:has(.together[open], .obj-row + .obj-row):not(:has(.proc-editor)) {
+    & > .slice-plate { grid-area: 1 / 1 / span 2; }
+    & > .plate-opts { grid-area: 2 / 2; --label: 120px; margin-top: 0; }
+    & > .slice-settings { grid-area: 1 / 2; }
+  }
+  .slice-cols:has(> .slice-plate:empty) { display: block; }
 }
 
 /* Start from: a two-way switch */
@@ -1357,11 +1375,11 @@ button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
 
 .slice-dialog .fil-row { margin-bottom: 0; display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 8px; flex-wrap: nowrap; }
 .slice-dialog .fil-row .slot { min-width: 0; overflow: hidden; white-space: nowrap; }
-.slice-dialog .fil-row .slot small { overflow: hidden; text-overflow: ellipsis; }
+.slot-txt { display: grid; min-width: 0; line-height: 1.15; }
+.slot-txt > * { overflow: hidden; text-overflow: ellipsis; }
+.slot-txt small { font-size: .72rem; }
 .slice-dialog .fil-row b { min-width: 1.8em; }
-.fil-row .unused-note { display: none; }
-.slice-dialog .fil-row.unused { opacity: .5; }
-.slice-dialog .fil-row.unused .unused-note { display: inline; }
+.slice-dialog .fil-row.unused, .temp-grid > .unused { opacity: .5; }
 .slice-dialog .fil-rows { gap: 6px; }
 .slice-dialog .fil-row .dot { width: 18px; height: 18px; }
 .temp-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 8px; align-items: center; margin-bottom: 4px; }
@@ -1420,7 +1438,9 @@ button.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
 @media (max-width: 640px) {
   .slice-head, .slice-body, .slice-foot { padding-left: 14px; padding-right: 14px; }
   .field-pair { grid-template-columns: 1fr; }
-  .slice-settings .field, .field-pair .field:first-child { grid-template-columns: 1fr; }
+  .slice-cols .field, .slice-cols .field-pair .field:not(:first-child) { grid-template-columns: minmax(0, 1fr); }
+  .slice-cols .field > :not(span:first-child) { grid-column: 1; }
+  .slice-cols .field > span:first-child, .slice-cols .field.temps > span:first-child { padding-top: 0; }
   .sw { width: 28px; height: 28px; }
   .slice-dialog .fil-row { grid-template-columns: 1fr; gap: 2px; }
 }
@@ -1553,13 +1573,8 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .together details.others { margin: 4px 0 0 4px; } .together details.others summary { font-size: .85rem; color: var(--ink-2); cursor: pointer; }
 .together .place-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .together [data-place-note] .notice { margin: 4px 0 0; }
-.slice-dialog .slice-checks { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 6px 0 0; }
-.slice-dialog .slice-checks:has(> div:empty + div:empty) { display: none; }
-.slice-dialog .slice-checks .check { margin: 0; font-weight: 500; }
-.slice-dialog .prime-note { margin: 2px 0 8px 30px; }
-.slice-dialog .slice-checks > [data-orient]:has(.orient-row) { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
-.slice-dialog .orient-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; }
-.slice-dialog .orient-row .orient-label { font-weight: 700; margin-right: 4px; }
+.slice-dialog .orient-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.slice-dialog .orient-row .check { margin: 0 0 0 4px; font-weight: 500; }
 
 /* Print orientation buttons over the 3D view (model page) */
 .viewer .orient-bar {
@@ -1576,7 +1591,6 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .slice-dialog .copies.scale input[type="number"] { width: 3.9em; padding: 5px 6px; }
 
 .slice-dialog .copies.scale button { padding: 5px 10px; white-space: nowrap; }
-.slice-dialog .scale-note { display: block; margin: 2px 0 0; }
 .slice-dialog [data-scale-warn] .notice { margin: 6px 0 0; }
 .slice-dialog .copies.scale [data-scale-lock][aria-pressed="true"] { border-color: var(--accent, currentColor); }
 
@@ -1674,7 +1688,6 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 .slice-foot .notice.success .notice-body { font-size: .9rem; line-height: 1.35; }
 .slice-foot .notice .usage { margin-top: 2px; font-size: .85rem; }
 .slice-foot .notice ul { margin: 0; }
-.slice-dialog [data-process-panel] > .field small.hint { margin-top: 2px; }
 .slice-body > [data-toomany] .notice { padding: 6px 12px; margin: 0 0 8px; }
 .slice-dialog .obj-row { padding-top: 2px; padding-bottom: 2px; }
 .slice-dialog .obj-row .sw { width: 26px; height: 26px; }
@@ -1686,7 +1699,8 @@ button .spinner { width: 10px; height: 10px; margin-right: 6px; }
 /* Piece rows on one line (name, then size) so a 5-piece plate still fits */
 .slice-dialog .obj-name small { display: inline; margin-left: 8px; }
 .slice-settings .field-pair > .field:only-child { grid-column: 1 / -1; }
-.slice-dialog .temp-grid .head { font-size: .72rem; line-height: 1.05; }
+.slice-dialog .temp-grid .head { font-size: .7rem; line-height: 1.05; align-self: end; }
+.slice-dialog .temp-grid.remember.many { grid-template-columns: 3.1em repeat(4, minmax(0, 1fr)) auto; }
 .slice-dialog .head-cards { grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); }
 
 /* Part sections: sorted by hand on the model page. */

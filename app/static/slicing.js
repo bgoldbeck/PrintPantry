@@ -334,6 +334,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       <div data-toomany>${tooMany ? `<div class="notice">Checking which of the project's ${slots.length} filaments its objects use...</div>` : ""}</div>
       <div class="slice-cols">
         <section class="slice-plate" data-objects></section>
+        <section class="plate-opts"><div data-copies></div><div data-scale></div><div data-orient></div></section>
         <section class="slice-settings">
           ${saveCopy ? `<small class="muted" data-reslice-note>${embedded ? "Using the models and settings saved in this 3MF. Check any layer pauses before slicing." : made
             ? `Settings filled in from <strong>${esc(replaces?.name || "the old print file")}</strong>. It doesn't record scale, way up, layer pauses or custom skin, so check those.`
@@ -355,11 +356,9 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
           </div>
           <div data-temps></div>
           <div data-process-panel></div>
-          <div data-copies></div>
           <div class="field-pair"><label class="field" title="The printer stops before printing each of these layers (layer numbers as OrcaSlicer's preview and the printer's screen show them, counting from 1), so you can swap filament or drop in magnets or nuts. Resume on the printer. P1S uses M400 U1, U1 uses its pause (M600).">
             <span>Pauses</span><input type="text" data-pauses inputmode="numeric" placeholder="Pause at layers, e.g. 12, 30" aria-label="Pause at layers" autocomplete="off"></label>${plates}</div>
-          <div data-scale></div>
-          <div class="slice-checks"><div data-prime></div><div data-orient></div></div>
+          <div data-prime></div>
         </section>
       </div>
     </div>
@@ -382,22 +381,33 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   let chosen = [];  // filament preset per row, kept while rows come and go
   const byHand = new Set();  // rows whose preset the user picked; the rest follow the loaded spool
 
-  // What's in slot i, as loaded on the printer, else as the file says.
+  // What's in slot i, as loaded on the printer, else as the file says:
+  // material on one line, the spool's brand under it.
+  function rowParts(s, i) {
+    const lt = loadedType(i);
+    const h = head(i);
+    const fileHad = !isStl && !s.extra && s.type ? s.type : "";  // an STL has no filament of its own
+    if (lt) {
+      const had = fileHad && fileHad.toUpperCase() !== lt.toUpperCase() ? `file had ${fileHad}` : "";
+      return [lt, loadedVendor(i), had];
+    }
+    if (h && h.loaded === false) return ["empty", "", fileHad ? `file had ${fileHad}` : ""];
+    return [fileHad ? `file had ${fileHad}` : "not set", "", ""];
+  }
   function rowLabel(s, i) {
     const many = slots.length > 1 || objs.active;
     const tag = many ? `<b>${esc(slotTag(i))}</b>` : "";
-    const lt = loadedType(i);
-    const h = head(i);
-    const fileHad = !s.extra && s.type ? s.type : "";
-    let what;
-    if (lt) {
-      const v = loadedVendor(i);
-      const had = fileHad && fileHad.toUpperCase() !== lt.toUpperCase() ? ` · file had ${esc(fileHad)}` : "";
-      what = `${esc(lt)}${v ? ` · ${esc(v)}` : ""}${had}`;
-    } else if (h && h.loaded === false) what = `empty${fileHad ? ` · file had ${esc(fileHad)}` : ""}`;
-    else what = fileHad ? `file had ${esc(fileHad)}` : "not set";
+    const [what, brand, had] = rowParts(s, i);
+    const under = [brand, had].filter(Boolean).join(" · ");
     const col = headColour(i) || (objs.active || s.extra ? slotColour(i) : s.colour);
-    return `${tag}${swatch(col)}<small>${what}</small><small class="unused-note"> · no pieces</small>`;
+    return `${tag}${swatch(col)}<span class="slot-txt"><span>${esc(what)}</span>${under ? `<small>${esc(under)}</small>` : ""}</span>`;
+  }
+  function labelRows() {
+    filRowsBox.querySelectorAll(".fil-row .slot").forEach((el, i) => {
+      if (!slots[i]) return;
+      el.innerHTML = rowLabel(slots[i], i);
+      el.title = `${amsSlots ? `AMS slot ${slotTag(i)}` : slotTag(i)}: ${rowParts(slots[i], i).filter(Boolean).join(" · ")}. The preset beside it is what gets sliced.`;
+    });
   }
   // Filament slots some piece prints from (all of them when pieces are painted).
   function usedSlots() {
@@ -411,12 +421,13 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       row.classList.toggle("unused", off);
       row.title = off ? `No piece prints from ${slotTag(i)}, so this filament isn't used.` : "";
     });
+    dlg.querySelectorAll("[data-temp-row]").forEach((el) => el.classList.toggle("unused", !!used && !used.has(Number(el.dataset.tempRow) + 1)));
   }
   function renderFilRows() {
-    filRowsBox.innerHTML = slots.map((s, i) => `
-        <label class="fil-row"><span class="slot">${rowLabel(s, i)}</span>
+    filRowsBox.innerHTML = slots.map((_, i) => `
+        <label class="fil-row"><span class="slot"></span>
           <select data-fil="${i}"></select></label>`).join("");
-    filRowsBox.querySelectorAll(".slot").forEach((el, i) => (el.title = `${amsSlots ? `AMS slot ${slotTag(i)}` : slotTag(i)}: ${el.textContent.trim()}. The preset beside it is what gets sliced.`));
+    labelRows();
     markUnused();
     filSels().forEach((sel) => (sel.onchange = () => {
       chosen[Number(sel.dataset.fil)] = sel.value;
@@ -559,19 +570,20 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
         <div class="temp-grid${canRemember ? " remember" : ""}">
           ${many ? "<span></span>" : ""}${TEMP_FIELDS.map(([, label]) => `<small class="head">${label}</small>`).join("")}${
             canRemember ? `<small class="head">Remember</small>` : ""}
-          ${slots.map((_, i) => `${many ? `<span class="slot"><b>${esc(slotTag(i))}</b>${swatch(slotColour(i))}</span>` : ""}${
+          ${slots.map((_, i) => `${many ? `<span class="slot" data-temp-row="${i}"><b>${esc(slotTag(i))}</b>${swatch(slotColour(i))}</span>` : ""}${
             TEMP_FIELDS.map(([k, label, lo, hi]) => {
               const ed = tempEdits[i] || {};
               const v = ed[k] ?? defs[i][k];
               const cls = k in ed ? "changed" : (mines[i][k] != null ? "yours" : "");
-              return `<input type="number" inputmode="numeric" step="1" min="${lo}" max="${hi}" data-temp="${i}" data-k="${k}"
+              return `<input type="number" inputmode="numeric" step="1" min="${lo}" max="${hi}" data-temp="${i}" data-temp-row="${i}" data-k="${k}"
                 aria-label="${esc(`${many ? slotTag(i) + " " : ""}${label} °C`)}" value="${v ?? ""}" placeholder="–"${cls ? ` class="${cls}"` : ""}${
                 cls === "yours" ? ` title="Yours (preset says ${baseTemps(i)[k] ?? "–"})"` : ""}>`;
-            }).join("")}${canRemember ? `<label class="remember-tick" title="Save these temperatures for ${esc(filSels()[i]?.value || "this filament")} on this plate. They fill in next time.">
+            }).join("")}${canRemember ? `<label class="remember-tick" data-temp-row="${i}" title="Save these temperatures for ${esc(filSels()[i]?.value || "this filament")} on this plate. They fill in next time.">
               <input type="checkbox" data-remember="${i}"${remember[i] ? " checked" : ""}></label>` : ""}`).join("")}
         </div>
       </div></div>`;
     box.querySelector(".temp-grid").classList.toggle("many", many);
+    markUnused();
     box.querySelectorAll("[data-temp]").forEach((inp) => {
       inp.oninput = () => {
         const i = Number(inp.dataset.temp), k = inp.dataset.k;
@@ -637,7 +649,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   stopHeads = watchToolheads(printerId, (now) => {
     heads = now;
     slots.forEach((s, i) => { if (s.extra) s.type = loadedType(i); });
-    filRowsBox.querySelectorAll(".fil-row .slot").forEach((el, i) => { if (slots[i]) el.innerHTML = rowLabel(slots[i], i); });
+    labelRows();
     fillFor(machineSel.value, true);
     check();
     if (objs.active && objBox.querySelector("[data-obj-dynamic]")) objectsChanged();
@@ -868,10 +880,10 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     if (!box) return;
     if (!objs.items.length) { box.innerHTML = ""; return; }
     if (!box.querySelector("[data-scale-ax]")) {
-      const ax = (k, n) => `<label class="scale-ax">${n} <input type="number" data-scale-ax="${k}" min="1" max="1000" step="1" aria-label="Scale ${n} %"> %</label>`;
+      const ax = (k, n) => `<label class="scale-ax">${n} <input type="number" data-scale-ax="${k}" min="1" max="1000" step="1" aria-label="Scale ${n} %"></label>`;
       box.innerHTML = `<div class="field"><span>Scale</span><div><div class="copies scale">
-        ${ax(0, "X")}${ax(1, "Y")}${ax(2, "Z")}
-        <button type="button" class="ghost" data-scale-lock title="Keep proportions: change one and the others follow"></button>
+        ${ax(0, "X")}${ax(1, "Y")}${ax(2, "Z")}<span>%</span>
+        <button type="button" class="ghost" data-scale-lock aria-label="Keep proportions"></button>
         <button type="button" class="ghost" data-scale-reset title="Back to the file's own size">100%</button>
         </div><small class="hint scale-note" data-scale-note></small><div data-scale-warn></div></div></div>`;
       const inputs = [...box.querySelectorAll("[data-scale-ax]")];
@@ -895,7 +907,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       if (document.activeElement !== inp) inp.value = Math.round(objs.scale[Number(inp.dataset.scaleAx)] * 1000) / 10;
     });
     const lock = box.querySelector("[data-scale-lock]");
-    lock.textContent = objs.lock ? "🔒 Locked" : "🔓 Free";
+    lock.textContent = objs.lock ? "🔒" : "🔓";
+    lock.title = objs.lock ? "Locked: change one and the others follow. Click to size X, Y and Z on their own." : "Free: X, Y and Z change on their own. Click to keep proportions.";
     lock.setAttribute("aria-pressed", String(objs.lock));
     box.querySelector("[data-scale-reset]").disabled = !scaled();
     // Size of each object on the plate (pieces that print together count as one).
@@ -962,7 +975,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       <input type="number" data-copy min="1" max="${objs.max}" value="${objs.copies}" aria-label="Copies">
       <button type="button" class="ghost" data-copy-max${objs.max < 2 ? " disabled" : ""}>Max (${objs.max})</button>
       <label class="check" title="Each object (or copy) is printed whole before the next starts: no travel between pieces on every layer, less stringing, and one failed copy doesn't spoil the rest. They need room around them for the toolhead, so fewer fit. Also lets one piece be solid black and another solid white with no colour changes between layers."><input type="checkbox" data-byobj${byObj ? " checked" : ""}> Print by object</label>
-      </div>${note ? `<small class="hint prime-note">${esc(note)}</small>` : ""}</div>`;
+      </div>${note ? `<small class="hint">${esc(note)}</small>` : ""}</div>`;
     const byBox = box.querySelector("[data-byobj]");
     byBox.onchange = () => { panel?.set("print_sequence", byBox.checked ? "by object" : "by layer"); renderCopies(); paintObjects(); };
     const input = box.querySelector("[data-copy]");
@@ -1005,8 +1018,8 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       : n > 1 ? `Uses ${n} toolheads, so the prime tower stays.` : "Painted colours: the prime tower stays.";
     // One line: the note shows on hover (it used to take a line of its own).
     const tip = `With one filament there are no colour changes, so the prime tower (and the flushing it holds) only wastes filament and time.${note ? ` ${note}` : ""}`;
-    box.innerHTML = `<label class="check" title="${esc(tip)}">
-      <input type="checkbox" data-skip-tower${skipTower ? " checked" : ""}> Skip prime tower when one filament</label>`;
+    box.innerHTML = `<div class="field"><span>Prime tower</span><label class="check" title="${esc(tip)}">
+      <input type="checkbox" data-skip-tower${skipTower ? " checked" : ""}> Skip when one filament</label></div>`;
     box.querySelector("[data-skip-tower]").onchange = (e) => {
       skipTower = e.target.checked;
       try { localStorage.setItem(TOWER_KEY, skipTower ? "1" : "0"); } catch { /* private mode */ }
@@ -1038,23 +1051,22 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     renderOrient();
   }
   // Way up on the bed for the STL itself: Auto, as the file lies, or tipped a quarter turn.
-  function orientRow() {
-    if (!isStl) return "";
+  function orientRow(check) {
+    if (!isStl) return check;
     const m = objs.orient;
     const kept = !!m && isIdentity(m), turned = !!m && !kept;
-    const note = objs.orientNote || (m === undefined ? "" : turned ? "Saved way up" : kept ? "As the file lies"
-      : objs.auto ? "Auto: least overhang" : "As the file lies");
+    // Auto and As file show on their button; only a tipped part needs words.
+    const note = objs.orientNote || (turned ? "Saved way up" : "");
     const btn = (act, label, on, tip) => `<button type="button" class="small${on ? "" : " ghost"}" data-orient-act="${act}" aria-pressed="${on}" title="${esc(tip)}">${label}</button>`;
     return `<div class="orient-row" title="How ${esc(file.name)} goes on the bed. Saved for this STL (the model page's Print orientation), so it's used every time.">
-      <span class="orient-label">Way up</span>
       ${btn("auto", "Auto", !m && objs.auto, "Turn it to the side with the least overhang")}
       ${btn("file", "As file", kept || (!m && !objs.auto), "Print it the way the file lies, e.g. base flat on the bed")}
       ${btn("x", "Tip ↕", false, "Tip it over a quarter turn (front to back)")}
       ${btn("y", "Tip ↔", false, "Tip it over a quarter turn (side to side)")}
-      <small class="muted">${esc(note)}</small></div>`;
+      ${check}</div>${note ? `<small class="hint">${esc(note)}</small>` : ""}`;
   }
   async function orientAct(act) {
-    if (act === "file") return saveOrient(IDENTITY3.slice(), "As the file lies");
+    if (act === "file") return saveOrient(IDENTITY3.slice());
     // Auto and tips start from what the preview shows now.
     let now = objs.orient;
     if ((act === "auto" || !now) && (act === "auto" || objs.auto)) {
@@ -1063,16 +1075,17 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       try { now = (await api(`/api/slicer/orient?file_id=${encodeURIComponent(file.id)}`)).matrix; } catch (e) {
         objs.orientNote = `Auto-orient failed: ${e.message}`; renderOrient(); return;
       }
-      if (act === "auto") return saveOrient(now || IDENTITY3.slice(), "Auto: least overhang");
+      if (act === "auto") return saveOrient(now || IDENTITY3.slice());
     }
-    return saveOrient(mulM(turnM(act, 90), now || IDENTITY3), "Saved way up");
+    return saveOrient(mulM(turnM(act, 90), now || IDENTITY3));
   }
   function renderOrient() {
     const box = $("[data-orient]");
     if (!box) return;
     if (!isStl && !extraList().length) { box.innerHTML = ""; return; }
-    box.innerHTML = `${orientRow()}<label class="check" title="Turns each STL so it prints with the least overhang (the way it lies in the file isn't always the way to print it). A print orientation saved on the model page always wins. Off: STLs print the way they lie in the file, or their saved print orientation.">
+    const check = `<label class="check" title="Turns each STL so it prints with the least overhang (the way it lies in the file isn't always the way to print it). A print orientation saved on the model page always wins. Off: STLs print the way they lie in the file, or their saved print orientation.">
       <input type="checkbox" data-auto-orient${objs.auto ? " checked" : ""}> Auto-orient STLs</label>`;
+    box.innerHTML = `<div class="field"><span>Way up</span>${orientRow(check)}</div>`;
     box.querySelector("[data-auto-orient]").onchange = (e) => {
       objs.auto = e.target.checked;
       try { localStorage.setItem(ORIENT_KEY, objs.auto ? "1" : "0"); } catch { /* private mode */ }
