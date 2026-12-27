@@ -27,7 +27,7 @@ def test_toolpath_splits_by_tool(tmp_path):
     p.write_text(GCODE)
     bed, segs = toolpath.parse(p)
     assert bed == (0, 0, 270, 270)
-    assert segs[0] == [10, 10, 0.2, 20, 10, 0.2, 20, 10, 0.2, 20, 20, 0.2]
+    assert list(segs[0]) == pytest.approx([10, 10, 0.2, 20, 10, 0.2, 20, 10, 0.2, 20, 20, 0.2])
     assert len(segs[1]) // 6 > 3  # arc is broken into pieces
     data = toolpath.encode(p)
     assert data[:4] == b"PPTP"
@@ -144,13 +144,40 @@ def test_detailed_concentric_arcs_and_markerless_layers_on_selected_plate(tmp_pa
     assert paths[-1][0][3:] == (600, 200, 9)
 
 
-def test_detailed_rejects_excess_segments_without_decimating(tmp_path, monkeypatch):
+def wavy_gcode(n=60):
+    """A gentle curve of short infill moves, a travel, then a square corner."""
+    import math
+    curve = [f"G1 X{10 + i * 0.5:.3f} Y{20 + 2 * math.sin(i / 8):.3f} E0.01" for i in range(1, n)]
+    return "\n".join(["M83", "G1 X10 Y20 Z0.2 F600", ";TYPE:Sparse infill", *curve,
+                      "G1 X100 Y100", ";TYPE:Outer wall", "G1 X110 Y100 E1", "G1 X110 Y110 E1"]) + "\n"
+
+
+def test_detailed_simplifies_only_when_there_are_too_many_moves(tmp_path, monkeypatch):
+    import math
+    p = tmp_path / "wavy.gcode"
+    p.write_text(wavy_gcode())
+    exact = unpack_detailed(toolpath.detailed(p))[1][0]
+    assert len(exact) == 62
+    monkeypatch.setattr(toolpath, "MAX_DETAILED_SEGMENTS", 40)
+    data = toolpath.detailed(p)
+    fewer = unpack_detailed(data)[1][0]
+    assert len(fewer) <= 40
+    # Unbroken, ends in the same place, keeps the corner, and stays near every point.
+    assert all(a[3:] == b[:3] for a, b in zip(fewer, fewer[1:]))
+    assert fewer[0][:3] == exact[0][:3] and fewer[-2:] == exact[-2:]
+
+    def gap(point, line):
+        (px, py), (ax, ay), (bx, by) = point[:2], line[:2], line[3:5]
+        t = max(0, min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)))
+        return math.hypot(px - ax - t * (bx - ax), py - ay - t * (by - ay))
+
+    assert max(min(gap(e[3:], f) for f in fewer) for e in exact) <= 0.1 * toolpath.SCALE + 1.5  # + rounding
+
+
+def test_detailed_rejects_prints_too_big_even_when_simplified(tmp_path, monkeypatch):
     p = tmp_path / "limit.gcode"
-    p.write_text("G1 X10 Y10 Z0.2\nG1 X10.1 E0.01\nG1 X10.2 E0.01\n")
+    p.write_text("G1 X10 Y10 Z0.2\nG1 X10 Y20 E0.01\nG1 X20 Y20 E0.01\nG1 X20 Y10 E0.01\n")
     monkeypatch.setattr(toolpath, "MAX_DETAILED_SEGMENTS", 2)
-    assert len(unpack_detailed(toolpath.detailed(p))[1][0]) == 2
-    with p.open("a") as fh:
-        fh.write("G1 X10.3 E0.01\n")
     with pytest.raises(ValueError, match="too many segments"):
         toolpath.detailed(p)
     assert toolpath.encode(p).startswith(b"PPTP")
@@ -219,4 +246,4 @@ def test_purge_line_is_left_out(tmp_path, tag):
     p.write_text(f"G90\nM83\nT0\n{tag}Custom\nG1 Z0.2\nG1 X0 Y0\nG1 X200 Y0 E9\n"
                  f"{tag}Outer wall\nG1 X50 Y50\nG1 X60 Y50 E1\n")
     _, segs = toolpath.parse(p)
-    assert segs == {0: [50, 50, 0.2, 60, 50, 0.2]}
+    assert list(segs) == [0] and list(segs[0]) == pytest.approx([50, 50, 0.2, 60, 50, 0.2])

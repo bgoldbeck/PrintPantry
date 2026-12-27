@@ -1074,6 +1074,8 @@ def run_job(job: Job) -> None:
             raise RuntimeError(f"It doesn't fit on the {printer.name} bed: nothing on the plate is fully inside it, "
                                "even after arranging. The model is probably bigger than the bed; pick a smaller "
                                "size or scale it down.")
+        if ran_out_of_memory(proc):
+            raise RuntimeError(OUT_OF_MEMORY)
         if code != 0 or proc.returncode != 0:
             msg = result.get("error_string") or ""
             if crashed:
@@ -1222,6 +1224,8 @@ def run_flow_job(job: Job) -> None:
         job.log = (job.log + (proc.stdout or "")[-2000:] + (proc.stderr or ""))[-LOG_KEEP:]
         code = result.get("return_code", proc.returncode)
         if code != 0 or proc.returncode != 0:
+            if ran_out_of_memory(proc):
+                raise RuntimeError(OUT_OF_MEMORY)
             msg = "the slicer crashed" if crashed else (result.get("error_string") or "see log")
             raise RuntimeError(f"Slicer failed ({code}): {msg}")
         produced = out / ("result.gcode.3mf" if printer.output == "gcode.3mf" else "plate_1.gcode")
@@ -1253,6 +1257,8 @@ def publish_calibration(printer: Printer, produced: Path, name: str) -> str:
 
 
 CRASH_TRIES = 3
+OUT_OF_MEMORY = ("This print is too big for the slicer: it ran out of memory. Try fewer pieces or copies at once, "
+                 "or an infill with fewer moves, such as Grid instead of Gyroid.")
 LOG_KEEP = 20000  # characters of slicer output kept per job
 INVALID_TRIES = 4
 CLI_INVALID_VALUES = -18
@@ -1306,18 +1312,28 @@ def run_with_retries(job: Job, args: list[str], work: Path, out: Path):
     for attempt in range(1, CRASH_TRIES + 1):
         proc, result = run_slicer(args, work, out)
         crashed = proc.returncode < 0 or proc.returncode == 139
-        if not crashed or attempt == CRASH_TRIES:
+        if not crashed or attempt == CRASH_TRIES or ran_out_of_memory(proc):
             break
         log.warning("job %s: slicer crashed (%s), retrying", job.id, proc.returncode)
         job.message = f"Slicing... (retry {attempt})"
     return proc, result, crashed
 
 
+def ran_out_of_memory(proc) -> bool:
+    """Killed from outside. Only the memory limit does that (a time-out is reported
+    in run_slicer), and trying again would end the same way."""
+    return proc.returncode in (-9, 137)
+
+
+# If the whole NAS runs short of memory, this makes it stop the slice, not another app.
+GIVE_WAY = ["/bin/sh", "-c", 'echo 1000 2>/dev/null >/proc/self/oom_score_adj; exec "$@"', "sh"] if os.name == "posix" else []
+
+
 def run_slicer(args: list[str], work: Path, out: Path) -> tuple[subprocess.CompletedProcess, dict]:
     for old in out.iterdir():
         old.unlink()
     try:
-        proc = subprocess.run(args, cwd=work, capture_output=True, text=True, timeout=TIMEOUT,
+        proc = subprocess.run([*GIVE_WAY, *args], cwd=work, capture_output=True, text=True, timeout=TIMEOUT,
                               env={**os.environ, "HOME": str(work)})
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"Slicing took longer than {TIMEOUT // 60} minutes and was stopped") from exc

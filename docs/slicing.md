@@ -16,7 +16,7 @@ OrcaSlicer ships the Snapmaker U1 and Bambu P1S profiles, so one slicer covers
 both printers. (Snapmaker's own Orca fork crashes when it slices a 3MF from
 the command line, so upstream OrcaSlicer is used.)
 
-- One slice runs at a time; the container is limited to 2 GB of memory.
+- One slice runs at a time; the container is limited to 3 GB of memory.
 - The image is about 1.4 GB, built on the NAS the first time you deploy
   (it downloads the OrcaSlicer AppImage, checked against a fixed SHA-256).
 - Plate thumbnails can't be drawn without a screen, so sliced files have none.

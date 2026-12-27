@@ -462,6 +462,28 @@ def test_custom_skin_reaches_orca_as_relief_and_preserves_plain_slice(svc, tmp_p
     assert src.read_bytes() == original
 
 
+def test_out_of_memory_is_said_plainly_and_not_retried(svc, tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+
+    from scripts.make_demo_library import _box, write_stl
+
+    write_stl(svc / "sample.stl", _box(0, 0, 0, 8, 8, 2))
+    monkeypatch.setattr(service, "WORK", tmp_path / "work")
+    monkeypatch.setattr(service, "queue_job", lambda job: job)
+    calls = []
+
+    def killed(args, **kw):
+        calls.append(args)
+        return CompletedProcess(args, -9, "", "")
+
+    monkeypatch.setattr(service.subprocess, "run", killed)
+    job = service.submit({"path": "sample.stl", "printer": "u1", "machine": "Snapmaker U1 (0.4 nozzle)",
+                          "process": "0.20 Standard @Snapmaker U1 (0.4 nozzle)", "filaments": ["Snapmaker PLA @U1"]})
+    with pytest.raises(RuntimeError, match="ran out of memory. Try fewer pieces"):
+        service.run_job(job)
+    assert len(calls) == 1
+
+
 def test_app_refuses_unsliceable_files(app_client):
     c, _ = app_client
     sliced = _file(c, "sliced3mf")

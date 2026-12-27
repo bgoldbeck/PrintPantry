@@ -26,6 +26,7 @@ import math
 import re
 import struct
 import zipfile
+from array import array
 from collections import defaultdict
 from pathlib import Path
 
@@ -34,6 +35,9 @@ SCALE = 20  # 1/20 mm per int16 step: +-1638 mm range
 MAX_SEGMENTS = 400_000
 MAX_DETAILED_SEGMENTS = 2_000_000
 MAX_GCODE_LINE = 1_048_576
+# Prints with more moves than MAX_DETAILED_SEGMENTS are drawn a little simpler:
+# runs of short moves become one line that stays this close (mm) to every point.
+SIMPLIFY = (0.0, 0.1, 0.3, 1.0)  # each is tried in turn
 MIN_LEN = 0.6  # mm; shorter continuous pieces are merged into one line
 
 _AREA = re.compile(r"^;\s*(?:printable_area|bed_shape)\s*=\s*(.+)$", re.M)
@@ -41,6 +45,7 @@ _LAYER_MARKER = re.compile(r"^(?:CHANGE_LAYER$|LAYER_CHANGE$|LAYER\s*:|LAYER NUM
 _LAYER_HEIGHT = re.compile(r"^(?:Z|Z_HEIGHT)\s*:\s*(.+)$", re.IGNORECASE)
 _AMS_LOAD = re.compile(r"M620\s+S(\d+)A")
 _SEGMENT = struct.Struct("<6h")
+_POINT = struct.Struct("<3h")
 _INDEX = struct.Struct("<I")
 _FEATURE = re.compile(r";\s*(?:TYPE|FEATURE)\s*:\s*(.*)")  # Orca writes TYPE, Bambu FEATURE
 _DIMENSIONS = {"WIDTH": 0, "LINE_WIDTH": 0, "HEIGHT": 1, "LAYER_HEIGHT": 1}
@@ -119,9 +124,10 @@ def _words(line: str) -> dict[str, float]:
     return out
 
 
-def parse(path: Path, plate: int = 1) -> tuple[tuple[float, float, float, float] | None, dict[int, list]]:
+def parse(path: Path, plate: int = 1) -> tuple[tuple[float, float, float, float] | None, dict[int, array]]:
     """Return (bed rectangle or None, {tool: [x0, y0, z0, x1, y1, z1, ...]})."""
-    segs: dict[int, list] = {}
+    # Packed numbers: a big print has millions, and lists of them took a gigabyte.
+    segs: dict[int, array] = defaultdict(lambda: array("f"))
     tool = 0
     x = y = z = e = 0.0
     abs_xyz, abs_e = True, False
@@ -133,7 +139,7 @@ def parse(path: Path, plate: int = 1) -> tuple[tuple[float, float, float, float]
     def flush_to(nx, ny):
         nonlocal sx, sy, sz
         if sx is not None and (sx != nx or sy != ny):
-            segs.setdefault(tool, []).extend((sx, sy, sz, nx, ny, z))
+            segs[tool].extend((sx, sy, sz, nx, ny, z))
         sx = sy = sz = None
 
     with _open_text(path, plate) as fh:
@@ -174,7 +180,7 @@ def parse(path: Path, plate: int = 1) -> tuple[tuple[float, float, float, float]
                             sx, sy, sz = x, y, z
                         # keep merging while the piece is short and roughly straight
                         if math.hypot(px - sx, py - sy) >= MIN_LEN:
-                            segs.setdefault(tool, []).extend((sx, sy, z, px, py, z))
+                            segs[tool].extend((sx, sy, z, px, py, z))
                             sx, sy, sz = px, py, z
                         x, y = px, py
                 else:
@@ -252,7 +258,7 @@ def _detailed_move(x, y, z, nx, ny, nz, words, cmd, remaining):
             # Small chords keep the curvature of concentric and perimeter arcs.
             divisions = max(abs(sweep) * radius / 0.4, abs(sweep) / (math.pi / 12))
             if not math.isfinite(divisions) or divisions > remaining:
-                raise ValueError("too many segments for a detailed preview")
+                raise TooManySegments()
             count = math.ceil(divisions)
             for k in range(1, count):
                 fraction = k / count
@@ -269,8 +275,15 @@ def _quantize(value):
     return round(max(-32768 / SCALE, min(32767 / SCALE, value)) * SCALE)
 
 
-class _DetailedPreview:
+class TooManySegments(ValueError):
     def __init__(self):
+        super().__init__("too many segments for a detailed preview")
+
+
+class _DetailedPreview:
+    def __init__(self, tolerance=0.0):
+        self.tolerance = tolerance
+        self.run = None  # the last line, while it can still grow (see _joins)
         self.tools = defaultdict(lambda: (bytearray(), bytearray(), bytearray(), bytearray(), bytearray()))
         self.heights = bytearray()
         self.layer_index = -1
@@ -285,8 +298,6 @@ class _DetailedPreview:
         self.heights.extend(struct.pack("<f", z))
 
     def add(self, tool, start, end, name, dimensions, seconds=0.0, filament=0.0, printing=False):
-        if self.total >= MAX_DETAILED_SEGMENTS:
-            raise ValueError("too many segments for a detailed preview")
         if name not in self.type_ids:
             if len(self.type_ids) >= 255:
                 name = "Other"
@@ -298,13 +309,45 @@ class _DetailedPreview:
         self.types[type_id]["filament"] += filament
 
         coords, layers, sequence, type_indices, sizes = self.tools[tool]
+        if self.tolerance and self._joins((tool, self.layer_index, type_id, *dimensions), start, end):
+            coords[-_POINT.size:] = _POINT.pack(*map(_quantize, end))
+            self._grow_bounds(start, end, printing)
+            return
+        if self.total >= MAX_DETAILED_SEGMENTS:
+            raise TooManySegments()
         coords.extend(_SEGMENT.pack(*map(_quantize, start + end)))
         layers.extend(_INDEX.pack(self.layer_index))
         sequence.extend(_INDEX.pack(self.total))
         type_indices.append(type_id)
         sizes.extend(dimensions)
         self.total += 1
+        self._grow_bounds(start, end, printing)
 
+    def _joins(self, key, start, end):
+        """Whether this move can lengthen the last line instead of adding one.
+
+        The run keeps the range of directions, seen from its first point, whose
+        line passes within the tolerance of every point so far."""
+        run = self.run
+        if start == end:
+            self.run = None
+            return False
+        if run and run[0] == key and run[2] == start and abs(end[2] - run[1][2]) <= self.tolerance:
+            _, first, _, reach, heading, low, high = run
+            dx, dy = end[0] - first[0], end[1] - first[1]
+            distance = math.hypot(dx, dy)
+            turn = (math.atan2(dy, dx) - heading + math.pi) % math.tau - math.pi
+            if distance >= reach and low <= turn <= high:
+                spread = math.asin(min(1.0, self.tolerance / distance)) if distance else math.pi
+                self.run = (key, first, end, distance, heading, max(low, turn - spread), min(high, turn + spread))
+                return True
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        distance = math.hypot(dx, dy)
+        spread = math.asin(min(1.0, self.tolerance / distance)) if distance else math.pi
+        self.run = (key, start, end, distance, math.atan2(dy, dx), -spread, spread)
+        return False
+
+    def _grow_bounds(self, start, end, printing):
         if printing and self.bed is None:
             x, y, _ = start
             nx, ny, _ = end
@@ -340,9 +383,28 @@ class _DetailedPreview:
         return out.getvalue()
 
 
+def _moves(path: Path, plate: int) -> int:
+    """How many move commands the G-code has (a quick count, to skip hopeless tries)."""
+    with _open_text(path, plate) as fh:
+        return sum(1 for raw in iter(lambda: fh.readline(MAX_GCODE_LINE + 1), "") if raw[:2] in ("G0", "G1", "G2", "G3"))
+
+
 def detailed(path: Path, plate: int = 1) -> bytes:
-    """Pack printable moves and display annotations in their original print order."""
-    preview = _DetailedPreview()
+    """Pack printable moves and display annotations in their original print order.
+
+    A print with too many moves to draw one by one is simplified, just enough to fit."""
+    crowding = _moves(path, plate) / MAX_DETAILED_SEGMENTS
+    levels = SIMPLIFY[0 if crowding <= 1 else 1 if crowding <= 2 else 2:]
+    for tolerance in levels:
+        try:
+            return _detailed(path, plate, tolerance)
+        except TooManySegments:
+            if tolerance == levels[-1]:
+                raise
+
+
+def _detailed(path: Path, plate: int, tolerance: float) -> bytes:
+    preview = _DetailedPreview(tolerance)
     layer_z = marked_z = None
     layer_pending = has_markers = wiping = False
     feature = "Extrusion"
@@ -393,7 +455,7 @@ def detailed(path: Path, plate: int = 1) -> bytes:
             cmd = line.split(None, 1)[0]
             if cmd in ("G0", "G1", "G2", "G3", "G92"):
                 words = _words(line)
-                if any(not math.isfinite(value) for value in words.values()):
+                if not math.isfinite(sum(words.values())):
                     raise ValueError("non-finite G-code coordinate")
                 if cmd == "G92":
                     x, y, z = words.get("X", x), words.get("Y", y), words.get("Z", z)
@@ -495,18 +557,20 @@ def encode(path: Path, plate: int = 1) -> bytes:
     total = sum(len(v) // 6 for v in segs.values())
     step = max(1, math.ceil(total / MAX_SEGMENTS))
     if bed is None:
-        xs = [v for s in segs.values() for v in (s[0::3])]
-        ys = [v for s in segs.values() for v in (s[1::3])]
-        bed = (min(xs, default=0), min(ys, default=0), max(xs, default=200), max(ys, default=200))
+        xs, ys = ([s[axis::3] for s in segs.values()] for axis in (0, 1))
+        bed = (min(map(min, xs), default=0), min(map(min, ys), default=0),
+               max(map(max, xs), default=200), max(map(max, ys), default=200))
     out = io.BytesIO()
     out.write(b"PPTP")
     out.write(struct.pack("<4fI", *bed, len(segs)))
     for t in sorted(segs):
         vals = segs[t]
         if step > 1:  # too much to draw: keep every n-th line
-            vals = [v for k in range(0, len(vals), 6 * step) for v in vals[k:k + 6]]
+            vals = array("f", (v for k in range(0, len(vals), 6 * step) for v in vals[k:k + 6]))
         n = len(vals) // 6
         out.write(struct.pack("<II", t, n))
         clamp = lambda v: max(-32768, min(32767, round(v * SCALE)))  # noqa: E731
-        out.write(struct.pack(f"<{n * 6}h", *(clamp(v) for v in vals)))
+        for k in range(0, len(vals), 6000):
+            part = vals[k:k + 6000]
+            out.write(struct.pack(f"<{len(part)}h", *map(clamp, part)))
     return out.getvalue()

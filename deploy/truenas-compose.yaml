@@ -61,4 +61,4 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2G           # one slice at a time; small models need a few hundred MB
+          memory: 3G           # one slice at a time; most need a few hundred MB, tall gyroid plates over 2 GB
