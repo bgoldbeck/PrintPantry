@@ -1,5 +1,5 @@
 // Printer pages: live status cards (#/printers) and the "Print on ..." dialog.
-import { swatchHtml } from "./filament.js";
+import { realColour, swatchHtml } from "./filament.js";
 import { estimateCost, loadPricing, money } from "./spools.js";
 import { calibrationDialog, calibrationHtml, flowSection, flowWizard } from "./calibration.js";
 import { settingsDialog } from "./settings.js";
@@ -484,8 +484,9 @@ function amsControls(st) {
       "Choose a tray here. Load on the P1S screen expects the external spool."))}</div></section>`;
 }
 
-function toolsHtml(st) {
-  return st.toolheads.map((t) => `<button type="button" data-tool="${t.index}" class="tool${t.active ? " active" : ""}${t.loaded === false ? " empty" : ""}"
+// ``used``: toolheads the running print uses; the others are dimmed.
+function toolsHtml(st, used = null) {
+  return st.toolheads.map((t) => `<button type="button" data-tool="${t.index}" class="tool${t.active ? " active" : ""}${t.loaded === false ? " empty" : ""}${used?.size && !used.has(t.index) ? " unused" : ""}"
       title="${esc([t.vendor, t.type].filter(Boolean).join(" ") || "Unknown")}${t.custom_color ? " (colour set by hand)" : ""}. Click to set the colour.">
       <i style="--c:${esc(t.color || "transparent")}"></i>${esc(headName(t))} ${esc(t.loaded === false ? "empty" : t.type || "?")}${t.custom_color ? " ✎" : ""}</button>`).join("");
 }
@@ -697,6 +698,46 @@ export function jobColours(st, src) {
   return out;
 }
 
+// Same rule as the server's same_material: PLA matches PLA+, not PETG.
+export function sameMaterial(a, b) {
+  const [x, y] = [a, b].map((v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
+  return !x || !y || x.startsWith(y) || y.startsWith(x);
+}
+
+// The spools a print uses, one row per filament of the file.
+// ``fils``: [{slot, type, color, grams}] as sliced; ``map``: {slot: toolhead}.
+// Without a map (a print started on the printer itself) the toolhead isn't
+// known, so the row only says what the file was sliced for.
+export function spoolRows(fils, map, heads) {
+  return (fils || []).map((f) => {
+    const index = map?.[f.slot];
+    const h = index == null ? null : (heads || []).find((t) => t.index === index);
+    const empty = h?.loaded === false;
+    const live = h && !empty;
+    return {
+      index: index ?? null,
+      label: index == null ? "" : headName(h || { index }),
+      color: (live && h.color) || realColour(f.color),
+      type: (live && h.type) || f.type || "",
+      grams: f.grams ?? null,
+      warn: empty ? "looks empty" : live && !sameMaterial(f.type, h.type) ? `sliced for ${f.type}` : "",
+    };
+  });
+}
+
+// "Printing in (o) T4 White PETG HF 33 g": big swatches, colour in words.
+export function spoolsHtml(rows, lead) {
+  if (!rows.length) return "";
+  return `<div class="spools-line"><span class="lead">${esc(lead)}</span>${rows.map((r) => {
+    const c = (r.color || "").slice(0, 7);
+    return `<span class="spool-used${r.warn ? " warn" : ""}"><i${c ? ` style="--c:${esc(c)}"` : ` class="any"`}></i><b>${esc([r.label, colorName(c), r.type].filter(Boolean).join(" "))}</b>${
+      r.grams ? `<small>${r.grams < 10 ? r.grams.toFixed(1) : Math.round(r.grams)} g</small>` : ""}${r.warn ? `<em>⚠ ${esc(r.warn)}</em>` : ""}</span>`;
+  }).join("")}</div>`;
+}
+
+// Only while it prints: afterwards the toolheads may hold other spools.
+export const jobSpools = (st, src) => (src && ["printing", "paused"].includes(st.state) ? spoolRows(src.filaments, src.tool_map, st.toolheads) : []);
+
 const jobPictures = new Map(); // file version + colours -> picture address ("" while drawing or if it can't be drawn)
 function jobPicture(st, src, onReady) {
   const colours = jobColours(st, src);
@@ -738,6 +779,7 @@ function cardBody(p, local, last, onPicture) {
   if (!p.configured) return `<p class="empty">${esc(p.setup_hint)}</p>`;
   const job = ["printing", "paused"].includes(st.state) || (st.file && ["complete", "cancelled", "failed", "error"].includes(st.state));
   const src = job ? jobSource(st, last) : null;
+  const spools = jobSpools(st, src);
   const pct = st.progress != null ? Math.round(st.progress * 100) : null;
   const facts = [
     st.layer != null && st.total_layers ? `Layer ${st.layer} / ${st.total_layers}` : "",
@@ -785,9 +827,9 @@ function cardBody(p, local, last, onPicture) {
     ${problems.map((x) => problemHtml(x, st)).join("")}
     ${repairLink(p, problems)}
     ${job ? jobHtml(st, src, src && jobPicture(st, src, onPicture),
-      pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div><div class="job-facts"><span><b>${pct}%</b></span>${facts}</div>` : "") : ""}
+      spoolsHtml(spools, spools.some((r) => r.label) ? "Printing in" : "Sliced for") + (pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div><div class="job-facts"><span><b>${pct}%</b></span>${facts}</div>` : "")) : ""}
     ${st.temps.length ? `<div class="temps">${tempsHtml(st)}</div>` : ""}
-    ${st.toolheads.length ? `<div class="tools">${toolsHtml(st)}</div>` : ""}
+    ${st.toolheads.length ? `<div class="tools">${toolsHtml(st, new Set(spools.map((r) => r.index).filter((i) => i != null)))}</div>` : ""}
     ${buttons.length ? `<div class="file-actions">${buttons.join("")}</div>` : ""}
     ${amsControls(st)}
     ${calibrationHtml(p)}`;
@@ -1237,13 +1279,18 @@ export async function openPrintDialog(fileId, printerId, startMap = null) {
     </div>
     <div data-checks>${checksHtml()}</div>
     <label class="check"><input type="checkbox" data-bed> The bed is clear and the build plate is in place</label>
-    <div class="dialog-actions"><button class="ghost" data-close>Cancel</button><button data-go disabled>Start print</button></div>`;
+    <div class="dialog-actions"><div class="prints-in" data-prints-in></div><button class="ghost" data-close>Cancel</button><button data-go disabled>Start print</button></div>`;
 
   const go = dlg.querySelector("[data-go]");
   const bed = dlg.querySelector("[data-bed]");
   const checks = dlg.querySelector("[data-checks]");
   const ack = () => checks.querySelector("[data-ack]");
-  const update = () => { go.disabled = !!chk.blockers.length || !bed.checked || (ack() && !ack().checked); };
+  const update = () => {
+    go.disabled = !!chk.blockers.length || !bed.checked || (ack() && !ack().checked);
+    dlg.querySelector("[data-prints-in]").innerHTML = spoolsHtml(
+      spoolRows(chk.tools.map((t) => ({ slot: t.file_index, type: t.file.type, color: t.file.color })), map, heads()), "Prints in");
+  };
+  update();
   bed.onchange = update;
   checks.addEventListener("change", (e) => { if (e.target.matches("[data-ack]")) update(); });
   checks.addEventListener("click", async (e) => {

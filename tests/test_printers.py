@@ -583,6 +583,13 @@ def test_print_when_sliced(tmp_path, library, u1, fake):  # noqa: F811
         done = {"id": "abc123", "state": "done", "outputs": [gcode["path"]]}
         orig = slicer.call
         slicer.call = lambda method, path, **kw: done if path.startswith("/jobs/") else orig(method, path, **kw)
+        # Its toolhead holds another material: say so, never print in another spool's colour.
+        fake.types = ["PETG", "PLA", "PLA", "PLA"]
+        assert c.post("/api/slicer/jobs", json={"file_id": proj["id"], "printer": "u1", "print_after": True}).status_code == 200
+        s = _wait_sending(c)
+        assert s["state"] == "failed" and "T1 has PETG" in s["message"], s
+        assert not fake.started
+        fake.types = ["PLA", "PLA", "PLA", "PLA"]
         r = c.post("/api/slicer/jobs", json={"file_id": proj["id"], "printer": "u1", "print_after": True})
         assert r.status_code == 200, r.text
         assert "print_after" not in slicer.calls[-1][2]["json"]

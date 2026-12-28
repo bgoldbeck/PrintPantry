@@ -252,7 +252,10 @@ def make_router(client: SlicerClient, resolve, rescan, flow_ratios=None,
         except HTTPException:
             return failed(f"Couldn't find {outputs[0]} in the library after slicing")
         try:
-            send_print(hub, printer, f, path, on_start=on_start)
+            # Print from the toolheads the slice dialog showed. If one now holds
+            # another material this refuses, instead of moving that colour to
+            # some other spool with nobody there to see it.
+            send_print(hub, printer, f, path, on_start=on_start, own_heads=True)
         except SendRefused as exc:
             failed(f"Sliced, but not printed: {exc}")
         except Exception as exc:  # noqa: BLE001 - shown on the printer card

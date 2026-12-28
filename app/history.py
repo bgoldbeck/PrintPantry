@@ -303,6 +303,9 @@ class History:
                 "job_file": row["file"], "model_name": model.name if model else "",
                 "v": f.version, "plate": plates[0].index if plates else 1,
                 "colors": {fl["slot"]: fl["color"] for fl in row["filament"] if fl.get("slot") is not None},
+                # What it was sliced for, to show beside the spools it prints from.
+                "filaments": [{k: fl.get(k) for k in ("slot", "type", "color", "grams")}
+                              for fl in row["filament"] if fl.get("slot") is not None],
                 # Sliced again since: the file no longer shows what was printed.
                 "replaced": bool(row["started"] and f.mtime > row["started"]),
             }

@@ -452,6 +452,20 @@ dialog h2 { margin-top: 0; }
 .tool i { width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 1px solid rgb(0 0 0 / 25%); }
 .tool.active { outline: 2px solid var(--c, var(--accent)); }
 .tool.empty { opacity: .6; }
+.tool.unused { opacity: .45; }
+.tool.unused:hover, .tool.unused:focus-visible { opacity: 1; }
+/* The spools a print uses: printer card, Print dialog, slice dialog. */
+.spools-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.spools-line .lead { color: var(--ink-2); font-size: .85rem; }
+.spool-used { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; }
+.spool-used i { width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--c); border: 2px solid var(--surface); box-shadow: 0 0 0 1.5px var(--ink-2); }
+.spool-used i.any { background: none; border: 1.5px dashed var(--ink-2); box-shadow: none; }
+.spool-used small { color: var(--ink-2); white-space: nowrap; }
+.spool-used em { font-style: normal; font-size: .85rem; font-weight: 600; padding: 2px 8px; border-radius: 8px; background: #f2a900; color: #1b1410; }
+.job .spools-line { margin: 2px 0 8px; }
+.dialog-actions .prints-in { margin-right: auto; align-self: center; }
+.dialog-actions .prints-in + .print-after { margin-left: 0; margin-right: 0; }
+.dialog-actions .prints-in:empty { display: none; }
 button.danger { background: #c0392b; color: #fff; }
 .small-notice { padding: 8px 12px; margin-bottom: 10px; font-size: .9rem; }
 .notice.warn { border-color: #f2a900; }

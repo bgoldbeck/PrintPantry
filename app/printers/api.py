@@ -220,16 +220,21 @@ def stop_started(p) -> bool:
 
 
 def send_print(hub: PrinterHub, p, f, path, tool_map=None, accept_warnings=False, on_start=None,
-               background=False) -> dict:
+               background=False, own_heads=False) -> dict:
     """Check a print, then upload and start it. With ``background`` the upload
     runs on a thread and this returns at once; ``p.sending`` tells every page
-    how it went. Raises SendRefused when the checks fail."""
+    how it went. Raises SendRefused when the checks fail. ``own_heads``: keep
+    every filament on the toolhead it was sliced for (no suggested swaps)."""
     lock = hub.starting[p.profile.id]
     if not lock.acquire(blocking=False):
         raise SendRefused(409, "A print is already being sent to this printer")
     try:
         if p.configured:
             p.refresh()
+        if own_heads:
+            plates = f.info.plates if f.info else []
+            heads = {t.index for t in p.status.toolheads}
+            tool_map = {fl.slot - 1: fl.slot - 1 for fl in (plates[0].filaments if plates else []) if fl.slot - 1 in heads}
         pre = preflight(p, f, tool_map=tool_map)
         if pre["blockers"]:
             raise SendRefused(409, "; ".join(pre["blockers"]))

@@ -1,7 +1,7 @@
 // "Slice for U1 / P1S" dialog. The slicer runs on the NAS (OrcaSlicer's
 // command line in its own container); new files land in the model's
 // "sliced" folder and show up under Print files.
-import { colorName, loadPrinters, printerById, stateBadge, watchToolheads } from "./printers.js";
+import { colorName, loadPrinters, printerById, spoolRows, spoolsHtml, stateBadge, watchToolheads } from "./printers.js";
 import { createPartsViewer, createToolpathViewer, IDENTITY3, isIdentity, mulM, turnM } from "./viewer.js";
 import { createProcessPanel } from "./process.js";
 import { pickPreset, presetShort, processLabel } from "./presetnames.js";
@@ -365,7 +365,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
     <footer class="slice-foot">
       <div data-warn></div>
       <div data-progress></div>
-      <div class="dialog-actions">${canPrintAfter ? `<label class="check print-after" title="Sends the sliced file to ${esc(printerName)} as soon as it's ready. You can close this window.">
+      <div class="dialog-actions"><div class="prints-in" data-prints-in></div>${canPrintAfter ? `<label class="check print-after" title="Sends the sliced file to ${esc(printerName)} as soon as it's ready. You can close this window.">
           <input type="checkbox" data-print-after> Print when sliced <small class="muted">(bed is clear)</small></label>` : ""}
         ${replaces ? `<label class="check" title="Once the new slice is ready it takes the place of ${esc(replaces.name)}, which is deleted. If slicing fails the old file stays.">
           <input type="checkbox" data-replace> Replace old file</label>` : ""}
@@ -422,6 +422,17 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
       row.title = off ? `No piece prints from ${slotTag(i)}, so this filament isn't used.` : "";
     });
     dlg.querySelectorAll("[data-temp-row]").forEach((el) => el.classList.toggle("unused", !!used && !used.has(Number(el.dataset.tempRow) + 1)));
+    renderPrintsIn(used);
+  }
+  // Next to the Slice button: the spools this slice will print from, and a
+  // warning when a picked preset is for another material than its spool.
+  function renderPrintsIn(used) {
+    const fils = o.filaments[machineSel.value] || [];
+    const sels = filSels();
+    const rows = slots.map((s, i) => ({ slot: i, color: slotColour(i),
+      type: (mode() === "presets" && fils.find((f) => f.name === sels[i]?.value)?.type) || s.type }))
+      .filter((r) => !used || used.has(r.slot + 1));
+    $("[data-prints-in]").innerHTML = spoolsHtml(spoolRows(rows, Object.fromEntries(rows.map((r) => [r.slot, r.slot])), heads), "Prints in");
   }
   function renderFilRows() {
     filRowsBox.innerHTML = slots.map((_, i) => `
@@ -484,6 +495,7 @@ export async function openSliceDialog(file, printerId, onDone, ctx = {}) {
   };
   const unpickedText = (list) => list.map((i) => `${slotTag(i)} has no preset for ${loadedType(i) || slots[i]?.type || "its filament"}. Pick one under Filaments.`).join(" ");
   function check() {
+    renderPrintsIn(usedSlots());
     const usePresets = mode() === "presets";
     presetsBox.hidden = !usePresets;
     processSel.closest(".field").querySelector("span").textContent = author() ? "Base preset" : "Process";
