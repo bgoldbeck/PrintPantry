@@ -1,3 +1,4 @@
+from array import array
 import re
 """Per-object filaments: listing a 3MF's objects / an STL's bodies, writing the
 chosen toolheads into the 3MF the slicer reads, and the routes around it."""
@@ -507,3 +508,10 @@ def test_part_name_drops_repeated_object_name(tmp_path):
             zf.writestr(n, b)
     names = [i.name for i in O.threemf_items(p)]
     assert names[1:] == ["Obj1 · White", "Obj1 · Obj1"]
+
+
+def test_clash_share_measures_how_much_is_shared():
+    big = array("f", [v for t in cube() for p in t for v in p])
+    half = array("f", [v for t in cube(x=5) for p in t for v in p])
+    assert abs(O.clash_share(big, half) - 0.5) < 0.05
+    assert O.clash_share(big, big) > 0.95

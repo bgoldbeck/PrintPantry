@@ -22,6 +22,7 @@ import struct
 import threading
 import zipfile
 from array import array
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
@@ -475,23 +476,36 @@ CLASH_SHARE = 0.02
 TOUCH = 0.05  # mm of overlap along a line still counted as just touching
 
 
-def _crossings(tris: array, x: float, y: float) -> list[float]:
-    """Heights where a vertical line at (x, y) passes through the mesh, sorted."""
-    out = []
-    for t in range(0, len(tris), 9):
-        ax, ay, bx, by, cx, cy = tris[t], tris[t + 1], tris[t + 3], tris[t + 4], tris[t + 6], tris[t + 7]
-        if (x < ax and x < bx and x < cx) or (x > ax and x > bx and x > cx) \
-                or (y < ay and y < by and y < cy) or (y > ay and y > by and y > cy):
+def _crossings(tris: array, xs: list[float], ys: list[float]) -> dict[tuple[int, int], list[float]]:
+    """Heights where the vertical lines at each (xs[i], ys[j]) pass through the
+    mesh, sorted, as {(i, j): heights}. ``xs`` and ``ys`` go up. One pass over
+    the triangles, each looking only at the lines under it: a pass per line
+    took seconds on parts with tens of thousands of triangles."""
+    out: dict[tuple[int, int], list[float]] = {}
+    axs, ays, bxs, bys, cxs, cys = (tris[k::9] for k in (0, 1, 3, 4, 6, 7))
+    left = [bisect_left(xs, v) for v in map(min, axs, bxs, cxs)]
+    right = [bisect_right(xs, v) for v in map(max, axs, bxs, cxs)]
+    for t, (i0, i1) in enumerate(zip(left, right)):
+        if i0 >= i1:
+            continue
+        ax, ay, bx, by, cx, cy = axs[t], ays[t], bxs[t], bys[t], cxs[t], cys[t]
+        j0, j1 = bisect_left(ys, min(ay, by, cy)), bisect_right(ys, max(ay, by, cy))
+        if j0 >= j1:
             continue
         d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
         if abs(d) < 1e-12:
             continue
-        u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d
-        v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d
-        if u < 0 or v < 0 or u + v > 1:
-            continue
-        out.append(u * tris[t + 2] + v * tris[t + 5] + (1 - u - v) * tris[t + 8])
-    out.sort()
+        az, bz, cz = tris[t * 9 + 2], tris[t * 9 + 5], tris[t * 9 + 8]
+        for i in range(i0, i1):
+            for j in range(j0, j1):
+                x, y = xs[i], ys[j]
+                u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d
+                v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d
+                if u < 0 or v < 0 or u + v > 1:
+                    continue
+                out.setdefault((i, j), []).append(u * az + v * bz + (1 - u - v) * cz)
+    for heights in out.values():
+        heights.sort()
     return out
 
 
@@ -505,18 +519,19 @@ def clash_share(a: array, b: array) -> float:
     a grid of vertical lines (exactly in height, so thin plates count too).
     Pieces of one model only touch (a share near 0); separate pieces that were
     each saved around the same spot sit inside one another."""
-    (lo, hi), (blo, bhi) = bbox(a), bbox(b)
+    lo, hi = bbox(a)
     n = SAMPLE_COLUMNS
+    # Off-centre fractions so samples miss edges and vertices.
+    xs = [lo[0] + (hi[0] - lo[0]) * (i + 0.5137) / n for i in range(n)]
+    ys = [lo[1] + (hi[1] - lo[1]) * (j + 0.4871) / n for j in range(n)]
+    in_a, in_b = _crossings(a, xs, ys), _crossings(b, xs, ys)
     total = shared = 0.0
     for i in range(n):
         for j in range(n):
-            # Off-centre fractions so samples miss edges and vertices.
-            x = lo[0] + (hi[0] - lo[0]) * (i + 0.5137) / n
-            y = lo[1] + (hi[1] - lo[1]) * (j + 0.4871) / n
-            sa = _spans(_crossings(a, x, y))
+            sa = _spans(in_a.get((i, j), []))
             if not sa:
                 continue
-            sb = _spans(_crossings(b, x, y)) if blo[0] <= x <= bhi[0] and blo[1] <= y <= bhi[1] else []
+            sb = _spans(in_b.get((i, j), []))
             for lo_a, hi_a in sa:
                 total += hi_a - lo_a
                 for lo_b, hi_b in sb:
