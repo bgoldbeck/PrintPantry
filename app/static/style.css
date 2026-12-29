@@ -1830,6 +1830,11 @@ label.type-row span:first-child::before { content:""; display:inline-block; heig
 .ams-feed > span { display: block; margin-top: 4px; font-size: .9rem; }
 .ams-feed .file-actions { margin: 10px 0 6px; flex-wrap: wrap; }
 .ams-feed .hint { line-height: 1.45; }
+.ams-feed .file-actions:has(.tray-btn + .tray-btn) { display: grid; grid-template-columns: 1fr 1fr; }
+.ams-feed .tray-btn { display: inline-flex; align-items: center; gap: 8px; text-align: left; line-height: 1.25; }
+.ams-feed .tray-btn small { display: block; font-weight: 500; color: inherit; }
+.ams-feed .tray-btn i { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 0 0 1px #0008; }
+.ams-feed .tray-btn i.none { background: none; border: 2px dashed currentColor; box-shadow: none; }
 
 .p1-tools { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
 .p1-tools summary { cursor: pointer; font-weight: 650; }

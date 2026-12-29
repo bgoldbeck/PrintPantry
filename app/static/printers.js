@@ -467,21 +467,34 @@ function updateMaintenance(card, p) {
   }
 }
 
-function amsControls(st) {
+// What's in an AMS tray, in words: "White PLA+", "Empty" or "Unknown filament".
+export function trayText(t) {
+  if (t.loaded === false) return "Empty";
+  return t.type ? [colorName((t.color || "").slice(0, 7)), t.type].filter(Boolean).join(" ") : "Unknown filament";
+}
+
+export function amsControls(st) {
   const f = st.ams_feed;
   if (!st.online || !f) return "";
   const sensor = f.sensor === 1 ? "Filament detected" : f.sensor === 0 ? "No filament detected" : "Unknown";
   const unloading = f.unload != null;
   const buttons = st.toolheads.filter(t => t.index < 16 && (!unloading || t.index === f.unload))
-    .map(t => `<button type="button" class="small ${unloading ? "ghost" : ""}" data-feed="${t.index}"
-      ${unloading || f.slots.includes(t.index) ? "" : "disabled"}>${unloading ? "Unload" : "Load"} ${esc(t.label)}${unloading ? " · Cut & rewind" : ""}</button>`);
-  return `<section class="ams-feed"><strong>AMS · ${esc(f.source === "None" ? "No tray selected" : f.source)}</strong>
-    <span>Toolhead · ${sensor}</span>
+    .map(t => {
+      const known = t.loaded !== false && t.type && t.color;
+      return `<button type="button" class="small tray-btn${unloading ? " ghost" : ""}" data-feed="${t.index}" title="${esc([trayText(t), t.loaded !== false && t.spool].filter(Boolean).join(" · "))}"
+      ${unloading || f.slots.includes(t.index) ? "" : "disabled"}><i${known ? ` style="--c:${esc(t.color)}"` : ` class="none"`}></i><span>${unloading ? "Unload" : "Load"} ${esc(t.label)}${unloading ? " · Cut & rewind" : ""}<small>${esc(trayText(t))}</small></span></button>`;
+    });
+  // Nothing in the head and nothing wrong: the P1S rewinds into the AMS after a print.
+  const resting = f.source === "None" && f.sensor === 0 && !f.reason && !f.busy;
+  const inHead = st.toolheads.find((t) => t.index === f.unload);
+  return `<section class="ams-feed"><strong>AMS · ${resting ? "Ready" : esc(f.source === "None" ? "No tray selected" : f.source)}</strong>
+    <span>${resting ? "The toolhead is empty. That's normal between prints: a print loads the tray it needs by itself."
+      : inHead ? `${esc(trayText(inHead))} is loaded in the toolhead.` : `Toolhead · ${sensor}`}</span>
     <div class="file-actions">${f.can_abort
       ? '<button type="button" class="small danger" data-abort-feed>Cancel filament change</button>'
       : buttons.join("")}</div>
     <div class="hint" role="status">${esc(f.reason || (unloading ? "Unload before switching trays. The sensor cannot verify nozzle flow." :
-      "Choose a tray here. Load on the P1S screen expects the external spool."))}</div></section>`;
+      "To load one by hand, choose a tray here. Load on the P1S screen expects the external spool."))}</div></section>`;
 }
 
 // ``used``: toolheads the running print uses; the others are dimmed.
@@ -1063,7 +1076,7 @@ export async function printersPage(view) {
       if (!t || !st.ams_feed) return;
       const unload = st.ams_feed.unload === t.index;
       const action = (unload ? "Unload " : "Load ") + t.label;
-      const material = [colorName(t.color?.slice(0, 7)), t.type].filter(Boolean).join(" ");
+      const material = trayText(t);
       if (!await askDialog(action + " · " + material + "?", "The P1S may heat the nozzle and move the toolhead. Confirm the toolhead is assembled, the cutter moves freely and the path is clear.", action)) return;
       feed.disabled = true;
       try {
