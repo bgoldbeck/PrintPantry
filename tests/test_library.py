@@ -506,3 +506,27 @@ def test_delete_model_and_source_file(client, library):
     assert client.delete(f"/api/models/{m['id']}").status_code == 200
     assert not (library / m["path"]).exists()
     assert client.delete("/api/models/nope").status_code == 404
+
+
+def test_new_model_from_an_stl(tmp_path):
+    lib = tmp_path / "lib"
+    demo.write_stl(lib / "Kitchen" / "Rest" / "rest.stl", demo.SHAPES["cube"]())
+    stl = (lib / "Kitchen" / "Rest" / "rest.stl").read_bytes()
+    settings = Settings(library=lib, data=tmp_path / "d", password="", scan_interval=0)
+    with TestClient(create_app(settings, background_scan=False)) as c:
+        def new(category, model, name, body=stl):
+            return c.post("/api/models/new", params={"category": category, "model": model, "name": name}, content=body)
+
+        r = new("kitchen", "Hook", "hook")
+        assert r.status_code == 200, r.text
+        assert r.json()["category"] == "Kitchen"
+        m = c.get(f"/api/models/{r.json()['model_id']}").json()
+        assert m["name"] == "Hook" and [f["name"] for f in m["files"]] == ["hook.stl"]
+        assert new("Kitchen", "Hook", "other.stl").status_code == 409
+        assert new("Uncategorized", "X", "x.stl").status_code == 400
+        assert new("Garden", "Bad", "bad.stl", b"nope").status_code == 400
+        assert not (lib / "Garden").exists()
+        r = new("Garden", "../../Peg", "../peg.stl")
+        assert r.status_code == 400 or (lib / "Garden").is_dir()
+        assert not (tmp_path / "Peg").exists()
+        assert "/api/models/new" in c.get("/api/openapi.json").json()["paths"]

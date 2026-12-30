@@ -235,6 +235,11 @@ def create_app(
     app.state.history = history
     app.state.tags = tags
 
+    @app.get("/api/openapi.json", include_in_schema=False)
+    def api_schema():
+        """The route list for the POD connection server. Under /api/ so its token works."""
+        return app.openapi()
+
     # ------------------------------------------------------------ caching
     @app.middleware("http")
     async def revalidate_ui(request: Request, call_next):
@@ -862,6 +867,40 @@ def create_app(
         st = dest.stat()
         return {"ok": True, "model_id": model_id, "id": make_id(dest.relative_to(root).as_posix()),
                 "name": new_name, "size": st.st_size, "mtime": st.st_mtime}
+
+    @app.post("/api/models/new")
+    async def new_model(request: Request, category: str, model: str, name: str):
+        """Start a new model from one STL (raw body): folder ?model= in ?category=,
+        file name ?name=. The category folder is made if it isn't there yet."""
+        cat, folder_, new_name = safe_name(category, ""), safe_name(model, ""), safe_name(name, "")
+        if not cat or not folder_ or not new_name:
+            raise HTTPException(400, "Give a category, a model name and a file name")
+        if Path(new_name).suffix.lower() != ".stl":
+            new_name += ".stl"
+        root = settings.library.resolve()
+        # Match an existing category whatever its capitals, so "kitchen" isn't a second one.
+        cat = next((c for c in lib().categories if c.lower() == cat.lower()), cat)
+        parent = category_dir(cat)
+        folder = parent / folder_
+        if folder.exists():
+            raise HTTPException(409, f"A model named '{folder_}' already exists in '{cat}'")
+        check_writable(parent if parent.is_dir() else root)
+        parent.mkdir(exist_ok=True)
+        # Hidden dot-file: the scanner never sees a half-uploaded STL.
+        tmp = parent / f".{folder_}.new-{os.getpid()}.tmp"
+        try:
+            await receive_stl(request, tmp)
+            folder.mkdir()
+            os.rename(tmp, folder / new_name)
+        finally:
+            tmp.unlink(missing_ok=True)
+            if not any(parent.iterdir()):
+                parent.rmdir()
+        scanner.scan()
+        rel = folder.relative_to(root).as_posix()
+        owner = next((m for m in lib().models.values() if m.relpath == rel), None)
+        return {"ok": True, "model_id": owner.id if owner else None, "category": cat, "name": folder_,
+                "id": make_id(f"{rel}/{new_name}")}
 
     @app.delete("/api/models/{model_id}")
     def delete_model(model_id: str):
